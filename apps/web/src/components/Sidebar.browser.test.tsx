@@ -17,6 +17,7 @@ import * as shelfHooks from "../state/olderSettledShelf";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   DEFAULT_CLIENT_SETTINGS,
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   IssueTrackerKind,
   ProjectId,
@@ -33,7 +34,6 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { useState } from "react";
 
 import { act, fakeTimers, render, stubGlobal } from "../../test/render";
-import { openCommandPalette } from "../commandPaletteBus";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { makeThreadFixture } from "../test-fixtures";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
@@ -49,7 +49,7 @@ import {
   useServerConfigs,
 } from "../state/entities";
 import { projectFaviconUrlAtom } from "../state/assets";
-import { useEnvironmentIdentities } from "../state/environments";
+import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../state/environments";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -111,51 +111,82 @@ function project(id: string): Project {
 }
 
 describe("sidebar header new thread", () => {
-  it.each([
-    { mode: "normal", count: 2, shift: false, picker: true },
-    { mode: "boring", count: 1, shift: false, picker: false },
-  ] as const)("$mode sidebar, $count projects, shift=$shift: picker=$picker", async (scenario) => {
+  it("keeps New chat in the selected scope when another organization is expanded", async () => {
     using stack = new DisposableStack();
-    const previousSettings = getClientSettings();
-    stack.defer(() => __setClientSettingsForTests(previousSettings));
-    __setClientSettingsForTests({
-      ...DEFAULT_CLIENT_SETTINGS,
-      boringSidebarEnabled: scenario.mode === "boring",
+    const environmentId = EnvironmentId.make("local");
+    const studio = "a0f71d82-f64a-42d9-b71f-ec8e44e3eccd";
+    const previous = useUiStateStore.getState();
+    stack.defer(() => {
+      useUiStateStore.setState({
+        sidebarOrganizationScope: previous.sidebarOrganizationScope,
+        hiddenSidebarOrganizationIds: previous.hiddenSidebarOrganizationIds,
+        sidebarProjectScopeKeys: previous.sidebarProjectScopeKeys,
+      });
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useConnectedEnvironmentIds).mockReset();
+      vi.mocked(useServerConfigs).mockReset();
     });
-    const projects = [project("active"), project("idle")].slice(0, scenario.count);
-    const currentProjectRef = {
-      environmentId: projects[0]!.environmentId,
-      projectId: projects[0]!.id,
-    };
-    const startThread = vi.fn().mockResolvedValue(null);
-    vi.mocked(useProjects).mockReturnValue(projects);
-    vi.mocked(useHandleNewThread).mockReturnValue({
-      activeDraftThread: null,
-      activeThread: null,
-      defaultProjectRef: currentProjectRef,
-      defaultProjectFallbackReady: true,
-      handleNewThread: startThread,
-      routeDraftId: null,
-      routeThreadRef: null,
+    useUiStateStore.setState({
+      sidebarOrganizationScope: null,
+      sidebarProjectScopeKeys: [],
+      hiddenSidebarOrganizationIds: [],
     });
-    vi.mocked(openCommandPalette).mockClear();
+    vi.mocked(useProjects).mockReturnValue([project("active")]);
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([environmentId]);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          environmentId,
+          {
+            environment: { capabilities: {} },
+            settings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              projectOrganizations: {
+                default: { name: "Default organization", projectsFolder: "/work/default" },
+                [studio]: { name: "Studio", projectsFolder: "/work/studio" },
+              },
+            },
+          } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
     await using screen = await render(
       <SidebarProvider>
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </SidebarProvider>,
     );
-
-    await userEvent.click(screen.getByRole("button", { name: "New thread", exact: true }), {
-      modifiers: scenario.shift ? ["Shift"] : [],
-    });
-
-    if (scenario.picker) {
-      expect(openCommandPalette).toHaveBeenCalledExactlyOnceWith({ open: "new-thread-in" });
-      expect(startThread).not.toHaveBeenCalled();
-    } else {
-      expect(openCommandPalette).not.toHaveBeenCalled();
-      expect(startThread).toHaveBeenCalledExactlyOnceWith(currentProjectRef);
-    }
+    await userEvent.click(
+      screen.getByRole("button", { name: "Hide Default organization from sidebar" }),
+    );
+    await expect
+      .element(screen.getByRole("button", { name: "Default organization", exact: true }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("button", { name: "active", exact: true }))
+      .not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Hide Studio from sidebar" }));
+    await expect
+      .element(screen.getByRole("button", { name: "Studio", exact: true }))
+      .not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Hidden organizations" }));
+    await userEvent.click(
+      screen.getByRole("menuitem", { name: "Show Default organization in sidebar" }),
+    );
+    await expect
+      .element(screen.getByRole("button", { name: "Default organization", exact: true }))
+      .toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Hidden organizations" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Show Studio in sidebar" }));
+    await expect
+      .element(screen.getByRole("button", { name: "Hidden organizations" }))
+      .not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Studio", exact: true }));
+    await userEvent.click(screen.getByRole("button", { name: "Collapse Default organization" }));
+    await userEvent.click(screen.getByRole("button", { name: "Expand Default organization" }));
+    await userEvent.click(screen.getByRole("button", { name: "New thread", exact: true }));
+    await expect
+      .element(screen.getByRole("textbox", { name: "Project location (optional)" }))
+      .toHaveAttribute("placeholder", "/work/studio");
   });
 });
 

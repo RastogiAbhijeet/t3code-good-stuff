@@ -238,6 +238,12 @@ export function createProjectEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) => `${environmentId}:${input.threadId}`,
       },
     }),
+    deleteOrganization: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:delete-organization",
+      tag: WS_METHODS.projectsDeleteOrganization,
+      scheduler: projectScheduler,
+      concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
+    }),
     createFromThread: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:projects:create-from-thread",
       tag: WS_METHODS.projectsCreateFromThread,

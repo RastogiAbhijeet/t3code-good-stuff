@@ -1481,6 +1481,52 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "organization-list": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Listed organizations ${{ count }} time`,
+                other: part`Listed organizations ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to list organizations ${{ count }} time`,
+                other: part`Tried to list organizations ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "organization-update": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Updated organizations ${{ count }} time`,
+                other: part`Updated organizations ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to update organizations ${{ count }} time`,
+                other: part`Tried to update organizations ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "environment-read": {
       const count = selected.length;
       label = done

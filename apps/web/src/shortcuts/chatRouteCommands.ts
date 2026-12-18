@@ -10,10 +10,7 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import { dispatchPreviewAction, type PreviewAction } from "../components/preview/previewActionBus";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
 import { isBrowserSurfaceFocused, isPanelFindAvailable } from "../lib/previewFocus";
-import {
-  resolveScopedNewThreadProjectRef,
-  shouldCreateNewThreadInCurrentProject,
-} from "../components/Sidebar.logic";
+import { resolveScopedNewThreadProjectRef } from "../components/Sidebar.logic";
 import {
   createNewThreadHandler,
   readLastUsedProjectKey,
@@ -153,19 +150,19 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
       },
       "chat.new": (event) => {
         const groups = readProjectGroups();
+        const ui = useUiStateStore.getState();
         const settings = getClientSettings();
         const scopeKeys = resolveSidebarProjectScopeKeys({
           groups,
-          keys: useUiStateStore.getState().sidebarProjectScopeKeys,
+          keys: ui.sidebarProjectScopeKeys,
           settings: selectProjectGroupingSettings(settings),
         });
         const { activeThread, activeDraftThread } = readThreadContext();
         const scopedProjectRef = resolveScopedNewThreadProjectRef({
           shiftKey: false,
-          // The folder sidebar's header button always opens the picker.
-          scopedProjectGroups: settings.boringSidebarEnabled
-            ? []
-            : pickableProjectGroups(groups).filter((group) => scopeKeys.includes(group.projectKey)),
+          scopedProjectGroups: pickableProjectGroups(groups).filter((group) =>
+            scopeKeys.includes(group.projectKey),
+          ),
           viewed: activeThread ?? activeDraftThread,
         });
         if (scopedProjectRef) {
@@ -173,18 +170,9 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
           void handleNewThread(scopedProjectRef);
           return;
         }
-        if (
-          !shouldCreateNewThreadInCurrentProject(
-            false,
-            groups.filter((group) => !group.archived).length,
-            groups.length,
-          )
-        ) {
-          claim(event);
-          openCommandPalette({ open: "new-thread-in" });
-          return;
-        }
-        startNewLocal(event);
+        claim(event);
+        if (scopeKeys.length === 0) ui.setNewOrganizationProjectRequested(true);
+        else openCommandPalette({ open: "new-thread-in" });
       },
       "preview.toggle": (event) => {
         claim(event);

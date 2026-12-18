@@ -1,5 +1,7 @@
 import {
+  DEFAULT_ORGANIZATION_ID,
   CommandId,
+  OrganizationId,
   type OrchestrationProjectShell,
   PROJECT_TRACKED_FOLDERS_MAX,
   ProjectId,
@@ -139,6 +141,19 @@ export class ProjectOperationError extends Schema.TaggedError<ProjectOperationEr
   }
 }
 
+export class OrganizationDeleteError extends Schema.TaggedError<OrganizationDeleteError>()(
+  "OrganizationDeleteError",
+  {
+    organizationId: OrganizationId,
+    reason: Schema.String,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return this.reason;
+  }
+}
+
 export type ProjectServiceError =
   | ProjectNotFoundError
   | ProjectConflictError
@@ -198,6 +213,10 @@ export class ProjectService extends Context.Service<
     readonly listShells: (options?: {
       readonly projectIds?: ReadonlyArray<ProjectId>;
     }) => Effect.Effect<ReadonlyArray<OrchestrationProjectShell>, ProjectOperationError>;
+    /** Only an organization no project belongs to, archived ones included, can go. */
+    readonly deleteOrganization: (
+      organizationId: OrganizationId,
+    ) => Effect.Effect<void, OrganizationDeleteError | ProjectOperationError>;
     /** Monotonic counter bumped whenever projects or their workspace/tracked folders change. */
     readonly topologyRevision: Effect.Effect<number>;
   }
@@ -231,6 +250,9 @@ export const make = Effect.gen(function* () {
     enrichment: ProjectEnrichmentService.ProjectEnrichment | null,
   ): Project => ({
     id: row.projectId,
+    ...(row.organizationId === DEFAULT_ORGANIZATION_ID
+      ? {}
+      : { organizationId: row.organizationId }),
     title: row.title,
     workspaceRoot: row.workspaceRoot,
     repositoryIdentity: enrichment?.repositoryIdentity ?? null,
@@ -637,8 +659,25 @@ export const make = Effect.gen(function* () {
           ),
         );
 
+  const validateOrganization = Effect.fn("ProjectService.validateOrganization")(function* ({
+    projectId,
+    organizationId,
+  }: Pick<ProjectCreateInput, "projectId" | "organizationId">) {
+    if (organizationId === undefined || organizationId === DEFAULT_ORGANIZATION_ID) return;
+    const settings = yield* serverSettings.getSettings.pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProjectOperationError({ operation: "dispatch-project-command", projectId, cause }),
+      ),
+    );
+    if (!Object.hasOwn(settings.projectOrganizations, organizationId)) {
+      return yield* new ProjectInvalidError({ projectId, detail: "Organization does not exist." });
+    }
+  });
+
   const create: ProjectService["Service"]["create"] = Effect.fn("ProjectService.create")(
     function* (input) {
+      yield* validateOrganization(input);
       yield* rejectWslSharePath(input.projectId, input.workspaceRoot);
       const workspaceRoot = yield* normalizeWorkspaceRoot({
         projectId: input.projectId,
@@ -656,6 +695,7 @@ export const make = Effect.gen(function* () {
           type: "project.create",
           commandId: input.commandId,
           projectId: input.projectId,
+          ...(input.organizationId === undefined ? {} : { organizationId: input.organizationId }),
           title: input.title,
           workspaceRoot,
           ...(input.defaultModelSelection === undefined
@@ -677,6 +717,7 @@ export const make = Effect.gen(function* () {
 
   const update: ProjectService["Service"]["update"] = Effect.fn("ProjectService.update")(
     function* (input) {
+      yield* validateOrganization(input);
       const existing = yield* readRow(input.projectId);
       if (Option.isNone(existing)) {
         return yield* new ProjectNotFoundError({ projectId: input.projectId });
@@ -699,6 +740,7 @@ export const make = Effect.gen(function* () {
         type: "project.meta.update",
         commandId: input.commandId,
         projectId: input.projectId,
+        ...(input.organizationId === undefined ? {} : { organizationId: input.organizationId }),
         ...(input.title === undefined ? {} : { title: input.title }),
         ...(workspaceRoot === previousRoot ? {} : { workspaceRoot }),
         ...(input.defaultModelSelection === undefined
@@ -981,6 +1023,45 @@ export const make = Effect.gen(function* () {
       Effect.mapError((cause) => new ProjectOperationError({ operation: "list-projects", cause })),
     );
 
+  const deleteOrganization: ProjectService["Service"]["deleteOrganization"] = Effect.fn(
+    "ProjectService.deleteOrganization",
+  )(function* (organizationId) {
+    const refuse = (reason: string) => new OrganizationDeleteError({ organizationId, reason });
+    if (organizationId === DEFAULT_ORGANIZATION_ID) {
+      return yield* refuse("The Default organization cannot be deleted.");
+    }
+    const settings = yield* serverSettings.getSettings.pipe(
+      Effect.mapError(
+        (cause) =>
+          new OrganizationDeleteError({
+            organizationId,
+            reason: "Could not read organizations.",
+            cause,
+          }),
+      ),
+    );
+    const organization = settings.projectOrganizations[organizationId];
+    if (organization === undefined) return yield* refuse("Organization does not exist.");
+    const members = (yield* listRows).filter((row) => row.organizationId === organizationId);
+    if (members.length > 0) {
+      const archived = members.filter((row) => row.archivedAt !== null).length;
+      const count = members.length === 1 ? "a project" : `${members.length} projects`;
+      return yield* refuse(
+        `"${organization.name}" still has ${count}${archived > 0 ? ` (${archived} archived)` : ""}. Move ${members.length === 1 ? "it" : "them"} to another organization first.`,
+      );
+    }
+    yield* serverSettings.removeProjectOrganization(organizationId).pipe(
+      Effect.mapError(
+        (cause) =>
+          new OrganizationDeleteError({
+            organizationId,
+            reason: "Could not delete the organization.",
+            cause,
+          }),
+      ),
+    );
+  });
+
   const snapshot = Effect.gen(function* () {
     const rows = yield* listRows;
     const hydrated = yield* Effect.forEach(rows, hydrate, { concurrency: 8 });
@@ -1024,6 +1105,7 @@ export const make = Effect.gen(function* () {
     listPage,
     getShell,
     listShells,
+    deleteOrganization,
     topologyRevision: Effect.sync(() => topologyRevision),
   });
 });

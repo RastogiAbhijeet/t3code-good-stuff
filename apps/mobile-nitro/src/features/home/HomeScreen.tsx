@@ -1,3 +1,9 @@
+import {
+  buildOrganizationThreadScopes,
+  groupOrganizationFolderRows,
+  type OrganizationFolderListItem,
+} from "@t3tools/client-runtime/state/home-project-scopes";
+import { environmentPresentations } from "../../state/environments.ts";
 import { useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentProject,
@@ -61,6 +67,7 @@ import {
   withoutSidebarRowItem,
 } from "@t3tools/client-runtime/thread-row-layout";
 import {
+  DEFAULT_ORGANIZATION_ID,
   type EnvironmentId,
   type EnvironmentMachineKind,
   type ProjectId,
@@ -141,6 +148,7 @@ import { ThreadListSelectionBar } from "./ThreadListSelectionBar.tsx";
 import {
   openAppLink,
   openNewChatWithDraft,
+  openTabDetail,
   useSelectedSplitDetail,
 } from "../../navigation/rootNavigation.ts";
 import { selectSplitDetail, useIsSplitExpanded, useSplitRole } from "../../navigation/splitView.ts";
@@ -155,6 +163,7 @@ import { useScreenSize } from "../thread/embedWidth.ts";
 import {
   HomeEmptyState,
   ListEmptyCard,
+  OrganizationFolderHeader,
   ProjectFolderHeader,
   ProjectFolderMoreRow,
   SHELF_MIN_HEIGHT,
@@ -187,6 +196,14 @@ const NO_HARDWARE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [];
 // Card and slim rows are different view trees; separate cell types let UIKit reuse a cell that
 // already holds the right one, so React updates it instead of rebuilding it mid-scroll.
 type Rows = {
+  organizationFolder: {
+    readonly item: OrganizationFolderListItem;
+    readonly selected: boolean;
+    readonly target?: EnvironmentId;
+    readonly onSelect: () => void;
+    readonly onToggle: () => void;
+    readonly onNewChat?: () => void;
+  };
   shelfGap: null;
   chips: { readonly groups: ReadonlyArray<FilterGroup | ChipButton> };
   thread: ThreadRowData;
@@ -206,6 +223,8 @@ type Rows = {
     readonly hiddenCount: number;
     readonly dot: ProjectFolderDot | null;
     readonly newThreadProjectKey?: string;
+    readonly selected?: boolean;
+    readonly onSelect?: () => void;
     readonly sidebarPane: boolean;
     readonly onToggle: () => void;
     readonly onNewThread?: () => void;
@@ -252,6 +271,7 @@ const chatRenderers: ListRenderers<Rows> = {
       sidebarPane={item.data.sidebarPane}
     />
   ),
+  organizationFolder: ({ item }) => <OrganizationFolderHeader {...item.data} />,
   projectFolder: ({ item }) => {
     const { newThreadProjectKey: _, ...headerProps } = item.data;
     return <ProjectFolderHeader {...headerProps} />;
@@ -326,6 +346,7 @@ function measureChatRows(
     threadFolder: measured("threadFolder"),
     threadSlim: measured("threadSlim"),
     pending: measured("pending"),
+    organizationFolder: measured("organizationFolder"),
     projectFolder: measured("projectFolder"),
     projectFolderMore: measured("projectFolderMore"),
     shelf: measured("shelf"),
@@ -359,7 +380,13 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
     left.data.machine === right.data.machine &&
     left.data.sidebarPane === right.data.sidebarPane &&
     sameProjects(left.data.projectIconFallbacks, right.data.projectIconFallbacks),
+  organizationFolder: (left, right) =>
+    left.data.item.label === right.data.item.label &&
+    left.data.item.collapsed === right.data.item.collapsed &&
+    left.data.selected === right.data.selected &&
+    left.data.target === right.data.target,
   projectFolder: (left, right) =>
+    left.data.selected === right.data.selected &&
     left.data.scope.key === right.data.scope.key &&
     left.data.scope.title === right.data.scope.title &&
     left.data.scope.representative === right.data.scope.representative &&
@@ -615,12 +642,26 @@ function ChatsContent() {
       ),
     [projectScopes, threads],
   );
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const organizationScopes = useMemo(
+    () =>
+      buildOrganizationThreadScopes(
+        projects,
+        Array.from(presentations, ([id, presentation]) => [id, presentation.serverConfig] as const),
+        environmentFilter === "all" ? null : environmentFilter,
+        m,
+      ),
+    [projects, presentations, environmentFilter, m],
+  );
+  const organizationScope = organizationScopes.find(
+    (scope) => scope.key === savedFilters.projectKey,
+  );
   const projectScope = resolveHomeProjectFilterScope(projectScopes, projects, {
     selectedProjectKey: savedFilters.projectKey,
     projectGroupingMode,
   });
-  const projectFilter = projectScope?.key ?? "all";
-  const projectRefs = projectScope?.projectRefs ?? null;
+  const projectFilter = organizationScope?.key ?? projectScope?.key ?? "all";
+  const projectRefs = organizationScope?.projectRefs ?? projectScope?.projectRefs ?? null;
   const saveFilters = useCallback(
     (patch: Partial<typeof savedFilters>) =>
       void savePreferences({
@@ -684,6 +725,7 @@ function ChatsContent() {
         m(msg({ context: "filter menu heading" })`Project`),
         [
           { value: "all", label: m(msg("All projects")) },
+          ...organizationScopes.map((scope) => ({ value: scope.key, label: scope.label })),
           ...projectOptions.map((scope) => ({ value: scope.key, label: scope.title })),
         ],
         projectFilter,
@@ -698,6 +740,7 @@ function ChatsContent() {
     machineByEnvironmentId,
     projectFilter,
     projectOptions,
+    organizationScopes,
     saveFilters,
   ]);
   const listChips = useMemo(
@@ -767,32 +810,34 @@ function ChatsContent() {
 
   const now = useThreadListNow(threads);
   const layoutTime = threadListV2LayoutTime({ threads, now, searchQuery: query });
-  const workingShelfEnabled = preferences.workingShelfEnabled;
-  const boringSidebarEnabled = preferences.boringSidebarEnabled;
-  const activeReorderDisabled = workingShelfEnabled || boringSidebarEnabled;
+  const workingShelfEnabled = preferences.workingShelfEnabled && !preferences.boringSidebarEnabled;
+  const organizationFoldersEnabled = presentations.size > 0;
+  const [collapsedOrganizations, setCollapsedOrganizations] = useState<ReadonlySet<string>>(
+    new Set(),
+  );
+  const activeReorderDisabled = workingShelfEnabled || organizationFoldersEnabled;
   const [showAllFolderKeys, setShowAllFolderKeys] = useState<ReadonlySet<string>>(() => new Set());
   const { projectFolders, folderScopeByKey } = useMemo(() => {
-    if (!boringSidebarEnabled) {
+    if (!organizationFoldersEnabled) {
       return { projectFolders: null, folderScopeByKey: new Map<string, HomeProjectScope>() };
     }
     const scopes = buildBoringProjectFolderScopes({
       projectScopes,
       threads,
-      filterScope: projectScope,
+      filterScope: null,
     });
     return {
       folderScopeByKey: new Map(scopes.map((scope) => [scope.key, scope] as const)),
       projectFolders: {
-        groups: toProjectFolderGroups(scopes, projectScope !== null),
+        groups: toProjectFolderGroups(scopes, true),
         collapsedKeys: new Set(preferences.threadListCollapsedProjectFolders),
         showAllKeys: showAllFolderKeys,
       } satisfies ThreadListV2ProjectFolders,
     };
   }, [
-    boringSidebarEnabled,
+    organizationFoldersEnabled,
     projectScopes,
     threads,
-    projectScope,
     preferences.threadListCollapsedProjectFolders,
     showAllFolderKeys,
   ]);
@@ -802,8 +847,8 @@ function ChatsContent() {
     threadListInboxReturns.getSnapshot,
   );
   const inbox = useMemo(
-    () => observeInbox(workingShelfEnabled && !boringSidebarEnabled ? threads : null, inboxVersion),
-    [threads, workingShelfEnabled, boringSidebarEnabled, inboxVersion],
+    () => observeInbox(workingShelfEnabled ? threads : null, inboxVersion),
+    [threads, workingShelfEnabled, inboxVersion],
   );
   const {
     settlementEnvironmentIds,
@@ -1264,10 +1309,11 @@ function ChatsContent() {
   );
 
   const hasAnyThreads =
+    (!searching && presentations.size > 0) ||
     threads.some((thread) => thread.archivedAt === null) ||
     allPendingTasks.length > 0 ||
     layout.settledCount > 0 ||
-    (boringSidebarEnabled &&
+    (organizationFoldersEnabled &&
       (projects.some((project) => project.pinnedAt != null && project.archivedAt == null) ||
         projectScope !== null ||
         (layout.projectFolders?.length ?? 0) > 0));
@@ -1305,8 +1351,55 @@ function ChatsContent() {
         : [];
     const listRows: ListItem<Rows>[] = [];
     let includesThread = false;
-    for (const entry of items) {
-      if (entry.type === "v2-thread") {
+    const groupedItems =
+      searching || presentations.size === 0
+        ? items
+        : groupOrganizationFolderRows(
+            items,
+            folderScopeByKey,
+            organizationScopes,
+            collapsedOrganizations,
+          );
+    for (const entry of groupedItems) {
+      if (entry.type === "organization-folder") {
+        const target =
+          entry.id === DEFAULT_ORGANIZATION_ID
+            ? (connectedEnvironments.find(
+                (environment) => environment.environmentId === environmentFilter,
+              )?.environmentId ?? connectedEnvironments[0]?.environmentId)
+            : connectedEnvironments.find((environment) =>
+                Object.hasOwn(
+                  presentations.get(environment.environmentId)?.serverConfig?.settings
+                    .projectOrganizations ?? {},
+                  entry.id,
+                ),
+              )?.environmentId;
+        listRows.push({
+          type: "organizationFolder",
+          key: entry.key,
+          data: {
+            item: entry,
+            selected: projectFilter === entry.key,
+            onSelect: () => saveFilters({ projectKey: entry.key }),
+            onToggle: () =>
+              setCollapsedOrganizations((current) => {
+                const next = new Set(current);
+                if (!next.delete(entry.id)) next.add(entry.id);
+                return next;
+              }),
+            ...(target === undefined
+              ? {}
+              : {
+                  target,
+                  onNewChat: () =>
+                    openTabDetail("Chats", "AddProjectNew", {
+                      environmentId: target,
+                      organizationId: entry.id,
+                    }),
+                }),
+          },
+        });
+      } else if (entry.type === "v2-thread") {
         includesThread = true;
         listRows.push({
           type:
@@ -1348,6 +1441,8 @@ function ChatsContent() {
           key: entry.key,
           data: {
             scope,
+            selected: projectFilter === scope.key,
+            onSelect: () => saveFilters({ projectKey: scope.key }),
             collapsed: entry.collapsed,
             hiddenCount: entry.hiddenCount,
             dot: entry.dot,
@@ -1435,6 +1530,14 @@ function ChatsContent() {
   }, [
     focused,
     hasAnyThreads,
+    searching,
+    presentations,
+    organizationScopes,
+    collapsedOrganizations,
+    connectedEnvironments,
+    environmentFilter,
+    projectFilter,
+    saveFilters,
     environmentCount,
     rowChipsKey,
     rowChips,

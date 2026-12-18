@@ -39,6 +39,29 @@ const v2TableCount = Effect.gen(function* () {
 });
 
 describe("runMigrations", () => {
+  it.effect("puts existing projects and independently registered worktrees in Default", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 135 });
+      yield* sql`
+        INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+        VALUES ('project', 'Original', '/work/project', '[]', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z'),
+               ('checkout', 'Worktree', '/work/worktrees/project', '[]', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')
+      `;
+      yield* runMigrations();
+      assert.deepStrictEqual(
+        yield* sql`
+        SELECT project_id AS id, workspace_root AS root, organization_id AS organization
+        FROM projection_projects ORDER BY project_id
+      `,
+        [
+          { id: "checkout", root: "/work/worktrees/project", organization: "default" },
+          { id: "project", root: "/work/project", organization: "default" },
+        ],
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("refuses to start when another migration took a V2 id", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

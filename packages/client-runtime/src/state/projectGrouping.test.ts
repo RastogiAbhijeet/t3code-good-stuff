@@ -220,6 +220,19 @@ describe("buildProjectGroups", () => {
     }
   });
 
+  it("groups worktrees only within their organization's projects", () => {
+    const organizationId = "a0f71d82-f64a-42d9-b71f-ec8e44e3eccd";
+    const projects = [
+      makeProject("original", "/work/main"),
+      makeProject("worktree", "/work/first-worktree", { organizationId }),
+      makeProject("other", "/work/second-worktree", { organizationId }),
+    ];
+    const groups = buildProjectGroups({ projects, settings: settings("repository") });
+    expect(
+      groups.map(({ memberProjectRefs }) => memberProjectRefs.map(({ projectId }) => projectId)),
+    ).toEqual([["original"], ["worktree", "other"]]);
+  });
+
   it("represents a repository group by its root checkout, even when it was added last", () => {
     const remoteEnvironmentId = EnvironmentId.make("remote");
     const local = { ...repositoryIdentity, rootPath: "/work/workspace" };

@@ -50,6 +50,8 @@ export type T3McpToolSummaryAction =
   | "project-update"
   | "project-delete"
   | "project-clone"
+  | "organization-list"
+  | "organization-update"
   | "environment-read"
   | "environment-links"
   | "environment-link"
@@ -411,6 +413,7 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   ),
   t3_thread_search: tool(["Search", "Searching", "Searched", "thread content"], "thread-search"),
   t3_thread_transfers: tool(["Read", "Reading", "Read", "thread transfers"], "thread-transfers"),
+  t3_thread_move: tool(["Move", "Moving", "Moved", "a thread to another project"], "thread-update"),
   t3_thread_organize: tool(["Organize", "Organizing", "Organized", "a thread"], "thread-organize"),
   t3_thread_update: tool(["Update", "Updating", "Updated", "T3 thread metadata"], "thread-update"),
   t3_worktree_list: tool(["List", "Listing", "Listed", "workspace branches"], "worktree-list"),
@@ -458,6 +461,15 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   t3_project_update: tool(["Update", "Updating", "Updated", "a project"], "project-update"),
   t3_project_delete: tool(["Delete", "Deleting", "Deleted", "a project"], "project-delete"),
   t3_project_clone: tool(["Clone", "Cloning", "Cloned", "a repository"], "project-clone"),
+  t3_organization_list: tool(["List", "Listing", "Listed", "organizations"], "organization-list"),
+  t3_organization_update: tool(
+    ["Update", "Updating", "Updated", "an organization"],
+    "organization-update",
+  ),
+  t3_organization_delete: tool(
+    ["Delete", "Deleting", "Deleted", "an organization"],
+    "organization-update",
+  ),
   t3_attachment_prepare_upload: tool(
     ["Prepare", "Preparing", "Prepared", "an attachment upload"],
     "attachment-prepare",

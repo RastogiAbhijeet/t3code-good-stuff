@@ -1,4 +1,7 @@
+import { DEFAULT_ORGANIZATION_ID } from "@t3tools/contracts";
 import type {
+  OrganizationId,
+  ServerConfig,
   EnvironmentId,
   ProjectId,
   ScopedProjectRef,
@@ -7,7 +10,7 @@ import type {
 } from "@t3tools/contracts";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
-import { mFallback, type M } from "gt-i18n";
+import { mFallback, msg, type M } from "gt-i18n";
 
 import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
 import {
@@ -29,6 +32,101 @@ export interface HomeProjectScope {
   readonly projectRefs: ReadonlyArray<ScopedProjectRef>;
   readonly pinned: boolean;
   readonly archived: boolean;
+}
+
+export function buildOrganizationThreadScopes(
+  projects: ReadonlyArray<EnvironmentProject>,
+  configs: Iterable<readonly [EnvironmentId, Pick<ServerConfig, "settings"> | null]>,
+  environmentId: EnvironmentId | null,
+  resolve: M = mFallback,
+) {
+  const names = new Map<OrganizationId, string>([
+    [DEFAULT_ORGANIZATION_ID, resolve(msg("Default organization"))],
+  ]);
+  for (const [id, config] of configs) {
+    if (environmentId !== null && id !== environmentId) continue;
+    for (const [id, organization] of Object.entries(config?.settings.projectOrganizations ?? {})) {
+      if (id !== DEFAULT_ORGANIZATION_ID) names.set(id, organization.name);
+    }
+  }
+  const refsByOrganization = new Map<OrganizationId, ScopedProjectRef[]>();
+  for (const project of projects) {
+    if (environmentId !== null && project.environmentId !== environmentId) continue;
+    const organizationId = project.organizationId ?? DEFAULT_ORGANIZATION_ID;
+    const ref = { environmentId: project.environmentId, projectId: project.id };
+    const refs = refsByOrganization.get(organizationId);
+    if (refs) refs.push(ref);
+    else refsByOrganization.set(organizationId, [ref]);
+  }
+  return Array.from(names, ([id, label]) => ({
+    id,
+    key: `organization-scope:${id}`,
+    label,
+    projectRefs: refsByOrganization.get(id) ?? [],
+  }));
+}
+
+export interface OrganizationFolderListItem {
+  readonly type: "organization-folder";
+  readonly id: OrganizationId;
+  readonly key: string;
+  readonly label: string;
+  readonly collapsed: boolean;
+}
+
+export function groupOrganizationFolderRows<
+  Row extends {
+    readonly type: string;
+    readonly folderKey?: string;
+    readonly item?: { readonly variant: string };
+  },
+>(
+  rows: ReadonlyArray<Row>,
+  projectScopes: ReadonlyMap<string, HomeProjectScope>,
+  organizations: ReturnType<typeof buildOrganizationThreadScopes>,
+  collapsed: ReadonlySet<OrganizationId>,
+): ReadonlyArray<Row | OrganizationFolderListItem> {
+  const before: Row[] = [];
+  const after: Row[] = [];
+  const branches = new Map<OrganizationId, Row[]>();
+  let branch: Row[] | undefined;
+  let reachedBranches = false;
+  for (const row of rows) {
+    if (row.type === "v2-project-folder" && row.folderKey !== undefined) {
+      const project = projectScopes.get(row.folderKey)?.representative;
+      const id = project?.organizationId ?? DEFAULT_ORGANIZATION_ID;
+      branch = branches.get(id);
+      if (!branch) {
+        branch = [];
+        branches.set(id, branch);
+      }
+      reachedBranches = true;
+      branch.push(row);
+      continue;
+    }
+    if (branch && (row.type === "v2-project-folder-more" || row.item?.variant === "folder")) {
+      branch.push(row);
+      continue;
+    }
+    branch = undefined;
+    if (
+      row.type === "v2-working-shelf" ||
+      row.type === "v2-snoozed-shelf" ||
+      row.type === "v2-settled-shelf"
+    )
+      reachedBranches = true;
+    if (reachedBranches) after.push(row);
+    else before.push(row);
+  }
+  const out: Array<Row | OrganizationFolderListItem> = before;
+  for (const { id, key, label } of organizations) {
+    const closed = collapsed.has(id);
+    out.push({ type: "organization-folder", id, key, label, collapsed: closed });
+    if (!closed) out.push(...(branches.get(id) ?? []));
+    branches.delete(id);
+  }
+  for (const remaining of branches.values()) out.push(...remaining);
+  return [...out, ...after];
 }
 
 const projectKey = (environmentId: EnvironmentId, projectId: ProjectId) =>

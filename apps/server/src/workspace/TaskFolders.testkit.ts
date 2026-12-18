@@ -1,4 +1,5 @@
 import {
+  DEFAULT_ORGANIZATION_ID,
   type ManagedPolicyDocument,
   type OrchestrationV2ThreadShell,
   ProjectId,
@@ -79,6 +80,7 @@ export const layerTaskFoldersWithGit = (
   const project = () => ({
     projectId: taskFoldersTestProjectId,
     title: "Shop",
+    organizationId: DEFAULT_ORGANIZATION_ID,
     hasCustomTitle: false,
     defaultModelSelection: null,
     defaultThreadEnvMode: null,

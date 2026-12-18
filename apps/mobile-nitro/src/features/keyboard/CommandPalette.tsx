@@ -6,6 +6,7 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   claimThreadOpen,
   filterSearchableThreads,
+  groupProjectIdsByEnvironment,
   nextShownOrder,
   threadSearchSubject,
   type EnvironmentThreadSearchMatch,
@@ -58,6 +59,12 @@ import {
   openNewChatWithDraft,
   openTabDetail,
 } from "../../navigation/rootNavigation.ts";
+import {
+  buildHomeProjectScopes,
+  buildOrganizationThreadScopes,
+  resolveHomeProjectFilterScope,
+} from "@t3tools/client-runtime/state/home-project-scopes";
+import { preferencesAtom } from "../../state/preferences.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { beginNewChat, newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -287,7 +294,7 @@ function CommandPaletteContent() {
   const activeRoute = useAtomValue(activeNavigationRouteAtom);
   const presentations = [...useAtomValue(environmentPresentations.presentationsAtom).values()];
   const projects = useAtomValue(environmentProjects.projectsAtom);
-  const threads = useAtomValue(environmentThreadShells.visibleThreadShellsAtom);
+  const allThreads = useAtomValue(environmentThreadShells.visibleThreadShellsAtom);
   const draft = useAtomValue(newChatDraftAtom);
 
   const selection = useAtomValue(selectionAtom);
@@ -333,10 +340,42 @@ function CommandPaletteContent() {
     [labelByEnvironmentId, presentations.length, searchEnvironmentIds],
   );
 
+  const preferences = useAtomValue(preferencesAtom);
+  const { environmentId, projectKey } = preferences.threadListFilters;
+  const orgScope = buildOrganizationThreadScopes(
+    projects,
+    presentations.map((entry) => [entry.entry.target.environmentId, entry.serverConfig] as const),
+    environmentId,
+    m,
+  ).find((scope) => scope.key === projectKey);
+  const projectScope = resolveHomeProjectFilterScope(
+    buildHomeProjectScopes(
+      { projects, environmentId, projectGroupingMode: preferences.projectGroupingMode },
+      m,
+    ),
+    projects,
+    { selectedProjectKey: projectKey, projectGroupingMode: preferences.projectGroupingMode },
+  );
+  const scopeRefs = orgScope?.projectRefs ?? projectScope?.projectRefs ?? null;
+  const scopedProjectKeys =
+    scopeRefs === null
+      ? null
+      : new Set(scopeRefs.map((ref) => scopedKey(ref.environmentId, ref.projectId)));
+  const threads =
+    scopedProjectKeys === null
+      ? allThreads
+      : allThreads.filter((thread) =>
+          scopedProjectKeys.has(scopedKey(thread.environmentId, thread.projectId)),
+        );
   const search = useThreadSearch(
     isOpen ? searchEnvironmentIds : [],
     query.startsWith(">") ? "" : query,
-    environmentLabels ? { environmentLabels } : {},
+    {
+      ...(environmentLabels ? { environmentLabels } : {}),
+      ...(scopeRefs === null
+        ? {}
+        : { projectIdsByEnvironment: groupProjectIdsByEnvironment(scopeRefs) }),
+    },
   );
 
   const draftEnvironmentId = activeRoute.name === "NewChat" ? (draft?.environmentId ?? null) : null;
@@ -550,7 +589,12 @@ function CommandPaletteContent() {
     }
 
     const projectItems: CommandPaletteItem[] = projects
-      .filter((project) => project.archivedAt == null)
+      .filter(
+        (project) =>
+          project.archivedAt == null &&
+          (scopedProjectKeys === null ||
+            scopedProjectKeys.has(scopedKey(project.environmentId, project.id))),
+      )
       .map((project) => {
         const pathTerm = projectSearchPathTerm(project.workspaceRoot);
         return {
@@ -614,6 +658,7 @@ function CommandPaletteContent() {
     presentations.length,
     projects,
     threads,
+    scopedProjectKeys,
     triageEnvironmentId,
   ]);
 

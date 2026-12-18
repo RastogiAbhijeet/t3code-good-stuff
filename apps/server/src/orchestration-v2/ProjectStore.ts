@@ -1,5 +1,7 @@
 import {
   type ApplicationProjectEvent,
+  DEFAULT_ORGANIZATION_ID,
+  OrganizationId,
   IsoDateTime,
   ModelSelection,
   type OrchestrationProjectShell,
@@ -34,6 +36,7 @@ export class ProjectStoreV2Error extends Schema.TaggedError<ProjectStoreV2Error>
 export const ProjectRow = Schema.Struct({
   projectId: ProjectId,
   title: Schema.String,
+  organizationId: OrganizationId,
   hasCustomTitle: Schema.Boolean,
   workspaceRoot: Schema.String,
   defaultModelSelection: Schema.NullOr(ModelSelection),
@@ -64,6 +67,9 @@ const ProjectDbRow = Schema.Struct({
 function toShell(row: ProjectRow): OrchestrationProjectShell {
   return {
     id: row.projectId,
+    ...(row.organizationId === DEFAULT_ORGANIZATION_ID
+      ? {}
+      : { organizationId: row.organizationId }),
     title: row.title,
     hasCustomTitle: row.hasCustomTitle,
     workspaceRoot: row.workspaceRoot,
@@ -127,6 +133,7 @@ export const make = Effect.gen(function* () {
     execute: (request) => sql`
       SELECT
         project_id AS "projectId",
+        organization_id AS "organizationId",
         title,
         has_custom_title AS "hasCustomTitle",
         workspace_root AS "workspaceRoot",
@@ -164,6 +171,7 @@ export const make = Effect.gen(function* () {
         (encoded) => sql`
           INSERT INTO projection_projects (
             project_id,
+            organization_id,
             title,
             has_custom_title,
             workspace_root,
@@ -182,6 +190,7 @@ export const make = Effect.gen(function* () {
           )
           VALUES (
             ${encoded.projectId},
+            ${encoded.organizationId},
             ${encoded.title},
             ${encoded.hasCustomTitle},
             ${encoded.workspaceRoot},
@@ -200,6 +209,7 @@ export const make = Effect.gen(function* () {
           )
           ON CONFLICT (project_id)
           DO UPDATE SET
+            organization_id = excluded.organization_id,
             title = CASE
               WHEN projection_projects.has_custom_title = 1 AND excluded.has_custom_title = 0
                 THEN projection_projects.title
@@ -271,6 +281,7 @@ export const make = Effect.gen(function* () {
         const payload = event.payload;
         return yield* upsertRow({
           projectId: payload.projectId,
+          organizationId: payload.organizationId ?? DEFAULT_ORGANIZATION_ID,
           title: payload.title,
           hasCustomTitle: false,
           workspaceRoot: payload.workspaceRoot,
@@ -301,6 +312,7 @@ export const make = Effect.gen(function* () {
       const payload = event.payload;
       yield* upsertRow({
         ...row,
+        organizationId: payload.organizationId ?? row.organizationId,
         ...(payload.title === undefined ? {} : { title: payload.title, hasCustomTitle: true }),
         ...(payload.workspaceRoot === undefined ? {} : { workspaceRoot: payload.workspaceRoot }),
         ...(payload.defaultModelSelection === undefined

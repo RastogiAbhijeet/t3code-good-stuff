@@ -1,4 +1,7 @@
-import type { HomeProjectScope } from "@t3tools/client-runtime/state/home-project-scopes";
+import type {
+  HomeProjectScope,
+  OrganizationFolderListItem,
+} from "@t3tools/client-runtime/state/home-project-scopes";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import {
   THREAD_LIST_SETTLED_PAGE_COUNT,
@@ -74,12 +77,58 @@ const FOLDER_DOT_COLOR: Record<ProjectFolderDot, (theme: Theme) => string> = {
   working: (theme) => theme.working,
 };
 
+export function OrganizationFolderHeader(props: {
+  readonly item: OrganizationFolderListItem;
+  readonly selected: boolean;
+  readonly onSelect: () => void;
+  readonly onToggle: () => void;
+  readonly onNewChat?: (() => void) | undefined;
+}) {
+  const theme = useTheme();
+  const { label, collapsed } = props.item;
+  return (
+    <View
+      layout={{ flexDirection: "row", alignItems: "center", paddingLeft: 12, paddingRight: 12 }}
+    >
+      <Pressable
+        onPress={props.onToggle}
+        layout={{ minHeight: 44, width: 36, alignItems: "center", justifyContent: "center" }}
+      >
+        <Icon name={collapsed ? "chevron.right" : "chevron.down"} size={12} color={theme.muted} />
+      </Pressable>
+      <Pressable
+        onPress={props.onSelect}
+        layout={{ flex: 1, minHeight: 44, justifyContent: "center" }}
+      >
+        <Text
+          fontSize={16}
+          fontWeight="semibold"
+          numberOfLines={1}
+          color={props.selected ? theme.primary : theme.foreground}
+        >
+          {label}
+        </Text>
+      </Pressable>
+      {props.onNewChat ? (
+        <Pressable
+          onPress={props.onNewChat}
+          layout={{ minHeight: 44, width: 40, alignItems: "center", justifyContent: "center" }}
+        >
+          <Icon name="plus" size={16} color={theme.muted} />
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
 export function ProjectFolderHeader(props: {
   readonly scope: HomeProjectScope;
   readonly collapsed: boolean;
   readonly hiddenCount: number;
   readonly dot: ProjectFolderDot | null;
   readonly onToggle: () => void;
+  readonly onSelect?: (() => void) | undefined;
+  readonly selected?: boolean;
   readonly onNewThread?: (() => void) | undefined;
   readonly sidebarPane?: boolean;
 }) {
@@ -99,7 +148,7 @@ export function ProjectFolderHeader(props: {
       }}
     >
       <Pressable
-        onPress={props.onToggle}
+        onPress={props.onSelect ?? props.onToggle}
         layout={{
           flex: 1,
           minHeight: 40,
@@ -121,7 +170,7 @@ export function ProjectFolderHeader(props: {
         <Text
           fontSize={16}
           fontWeight="medium"
-          color={titleColor}
+          color={props.selected ? theme.primary : titleColor}
           numberOfLines={1}
           iosRenderer="label"
           layout={{ flex: 1 }}

@@ -17,7 +17,8 @@ import {
 } from "@t3tools/client-runtime/state/thread-selection";
 import { useThreadSearchHistory } from "./useThreadSearchHistory";
 
-import { useProjects } from "../../state/entities";
+import { buildOrganizationThreadScopes } from "@t3tools/client-runtime/state/home-project-scopes";
+import { useProjects, useServerConfigs } from "../../state/entities";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
 import {
   searchThreadShellsAtom,
@@ -63,6 +64,7 @@ export function HomeRouteScreen() {
   const { primarySidebarSearchQuery } = useWorkspacePaneState();
   const selectDetail = useSelectWorkspaceDetail();
   const projects = useProjects();
+  const serverConfigs = useServerConfigs();
   // Stop rebuilding the streaming thread list while Thread covers Home.
   const visible = useHomeRouteVisible();
   const threadsTab = useWorkspaceTabsSelector((state) => state.tabs.threads);
@@ -176,8 +178,14 @@ export function HomeRouteScreen() {
       })),
     [projectScopes, threads],
   );
+  const organizationScopes = useMemo(
+    () => buildOrganizationThreadScopes(projects, serverConfigs, selectedEnvironmentId, m),
+    [projects, serverConfigs, selectedEnvironmentId, m],
+  );
   const selectedProjectKey =
-    resolveHomeProjectFilterScope(projectScopes, projects, listOptions)?.key ?? null;
+    organizationScopes.find((scope) => scope.key === listOptions.selectedProjectKey)?.key ??
+    resolveHomeProjectFilterScope(projectScopes, projects, listOptions)?.key ??
+    null;
   const selectionResetKey = `${selectedEnvironmentId ?? "all"}:${selectedProjectKey ?? "all"}:${searchQuery.trim()}`;
   const [lastSelectionResetKey, setLastSelectionResetKey] = useState(selectionResetKey);
   const resetSelection = lastSelectionResetKey !== selectionResetKey;
@@ -216,7 +224,7 @@ export function HomeRouteScreen() {
           items: buildHomeListFilterMenuItems(
             {
               environments,
-              projects: projectFilterOptions,
+              projects: [...organizationScopes, ...projectFilterOptions],
               selectedEnvironmentId,
               selectedProjectKey,
               onEnvironmentChange: setSelectedEnvironmentId,

@@ -337,7 +337,13 @@ it.layer(layerTest)("ProjectService", (it) => {
       assert.equal(hydratedCreated?.repositoryIdentity?.canonicalKey, "github.com/t3tools/project");
       assert.equal(hydratedCreated?.faviconPath, "/work/project/favicon.svg");
 
+      const organizationId = "a0f71d82-f64a-42d9-b71f-ec8e44e3eccd";
+      const settings = yield* ServerSettings.ServerSettingsService;
+      yield* settings.updateSettings({
+        projectOrganizations: { [organizationId]: { name: "Studio", projectsFolder: null } },
+      });
       const updated = yield* service.update({
+        organizationId,
         commandId: CommandId.make("command:project:update"),
         projectId,
         title: "Renamed",
@@ -348,6 +354,16 @@ it.layer(layerTest)("ProjectService", (it) => {
       });
       assert.equal(updated.title, "Renamed");
       assert.equal(updated.createdAt, created.createdAt);
+      assert.equal(updated.workspaceRoot, created.workspaceRoot);
+      assert.equal(updated.organizationId, organizationId);
+      assert.include(
+        (yield* Effect.flip(service.deleteOrganization(organizationId))).message,
+        "still has a project",
+      );
+      assert.equal(
+        Option.getOrThrow(yield* service.getShell(projectId)).organizationId,
+        organizationId,
+      );
       assert.isTrue(updated.autoPull);
       assert.deepEqual(updated.projectIcon, { kind: "emoji", emoji: "🦊" });
       assert.equal(updated.faviconPath, "/work/project/custom.svg");
@@ -364,6 +380,7 @@ it.layer(layerTest)("ProjectService", (it) => {
       assert.equal(Option.getOrThrow(byId).defaultThreadEnvMode, "worktree");
       const reset = yield* service.update({
         commandId: CommandId.make("command:project:reset-appearance"),
+        organizationId: "default",
         projectId,
         autoPull: false,
         projectIcon: null,
@@ -371,6 +388,8 @@ it.layer(layerTest)("ProjectService", (it) => {
         defaultThreadEnvMode: null,
       });
       assert.isFalse(reset.autoPull);
+      yield* service.deleteOrganization(organizationId);
+      assert.notProperty((yield* settings.getSettings).projectOrganizations, organizationId);
       assert.isNull(reset.projectIcon);
       assert.equal(
         (yield* waitForProject(

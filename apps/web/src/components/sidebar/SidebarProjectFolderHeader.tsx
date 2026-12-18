@@ -44,6 +44,9 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   group: SidebarProjectSnapshot;
   collapsed: boolean;
   hiddenThreads: readonly EnvironmentThreadShell[];
+  onSelect?: (() => void) | undefined;
+  selected?: boolean;
+  nested?: boolean;
   onToggle: (group: SidebarProjectSnapshot) => void;
   onNewThread: (group: SidebarProjectSnapshot) => void;
   onContextMenu: (
@@ -75,14 +78,18 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   return (
     <li
       data-testid="sidebar-project-folder"
-      className="group/project-folder relative mt-2 list-none first:mt-0"
+      className={cn(
+        "group/project-folder relative mt-2 list-none first:mt-0",
+        props.nested && "ms-3",
+      )}
     >
       <button
         type="button"
         data-sidebar-row={rowId}
         data-project-folder={group.projectKey}
-        aria-expanded={!collapsed}
-        onClick={() => props.onToggle(group)}
+        aria-expanded={props.onSelect ? undefined : !collapsed}
+        aria-pressed={props.selected}
+        onClick={props.onSelect ?? (() => props.onToggle(group))}
         onContextMenu={(event) => {
           event.preventDefault();
           props.onContextMenu(
@@ -91,7 +98,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
             contextMenuSourceOf(event),
           );
         }}
-        className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-thread-move-over:bg-sidebar-row-hover data-thread-move-over:ring-1 data-thread-move-over:ring-inset data-thread-move-over:ring-primary/70"
+        className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-pressed:bg-sidebar-row-hover data-thread-move-over:bg-sidebar-row-hover data-thread-move-over:ring-1 data-thread-move-over:ring-inset data-thread-move-over:ring-primary/70"
       >
         <ProjectFavicon
           project={group}
@@ -123,14 +130,32 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
             </span>
           ) : null}
         </span>
-        <ChevronDownIcon
-          aria-hidden
-          className={cn(
-            "size-3 shrink-0 text-sidebar-muted-foreground transition-transform",
-            collapsed && "-rotate-90",
-          )}
-        />
+        {!props.onSelect ? (
+          <ChevronDownIcon
+            aria-hidden
+            className={cn(
+              "size-3 shrink-0 text-sidebar-muted-foreground transition-transform",
+              collapsed && "-rotate-90",
+            )}
+          />
+        ) : null}
       </button>
+      {props.onSelect ? (
+        <Button
+          size="icon-xs"
+          variant="ghost-muted"
+          className="absolute inset-y-0 right-0 my-auto"
+          aria-expanded={!collapsed}
+          aria-label={
+            collapsed
+              ? gt`Expand ${{ name: group.displayName }}`
+              : gt`Collapse ${{ name: group.displayName }}`
+          }
+          onClick={() => props.onToggle(group)}
+        >
+          <ChevronDownIcon className={cn("size-3", collapsed && "-rotate-90")} />
+        </Button>
+      ) : null}
       {/* Sits over the count, which hides on hover or focus, and left of the chevron. */}
       <span className="absolute inset-y-0 right-6 flex items-center opacity-0 focus-within:opacity-100 group-hover/project-folder:opacity-100 pointer-coarse:opacity-100">
         <SharedTooltipTrigger

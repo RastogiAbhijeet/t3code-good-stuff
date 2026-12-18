@@ -1110,3 +1110,50 @@ it.effect("a project read reports the automatic pull that Settings applies", () 
     expect(result.at(-1)?.result).toMatchObject({ id: harness.projectId, autoPull: true });
   }),
 );
+
+it.effect("an agent adds an organization and sets its folder, but cannot rename Default", () =>
+  Effect.gen(function* () {
+    const harness = clientLaunchHarness({ runtimeModeCeiling: "full-access", launched: [] });
+    const last = <A>(results: ReadonlyArray<{ readonly result: A }>) => results.at(-1)?.result;
+    yield* Effect.gen(function* () {
+      const toolkit = yield* ProjectToolkit;
+      const created = last(
+        yield* toolkit
+          .handle("t3_organization_update", { name: "Acme" })
+          .pipe(Stream.unwrap, Stream.runCollect),
+      );
+      expect(created).toMatchObject({ name: "Acme", projectsFolder: null });
+      const organizationId = (created as { organizationId: string }).organizationId;
+
+      const moved = last(
+        yield* toolkit
+          .handle("t3_organization_update", { organizationId, projectsFolder: "~/acme" })
+          .pipe(Stream.unwrap, Stream.runCollect),
+      );
+      expect(moved).toEqual({ organizationId, name: "Acme", projectsFolder: "~/acme" });
+
+      const renamedDefault = last(
+        yield* toolkit
+          .handle("t3_organization_update", { organizationId: "default", name: "Mine" })
+          .pipe(Stream.unwrap, Stream.runCollect),
+      );
+      expect(renamedDefault).toMatchObject({ code: "invalid_request" });
+
+      const listed = last(
+        yield* toolkit.handle("t3_organization_list", {}).pipe(Stream.unwrap, Stream.runCollect),
+      );
+      expect(listed).toEqual({
+        organizations: [
+          { organizationId: "default", name: "Default", projectsFolder: null },
+          { organizationId, name: "Acme", projectsFolder: "~/acme" },
+        ],
+      });
+    }).pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+          Layer.provideMerge(harness.dependencies),
+        ),
+      ),
+    );
+  }),
+);

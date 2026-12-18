@@ -3,6 +3,7 @@ import {
   type McpServerName,
   type McpServerProjectOverride,
   ModelSelection,
+  type OrganizationId,
   ProjectId,
   ProjectScript,
   PROVIDER_DISPLAY_NAMES,
@@ -282,6 +283,14 @@ export function applyProviderInstanceMutation(
   return { ...settings, providerInstances, projectSettingsOverrides };
 }
 
+function withoutProjectOrganization(
+  settings: ServerSettings,
+  organizationId: OrganizationId,
+): ServerSettings {
+  const { [organizationId]: _removed, ...projectOrganizations } = settings.projectOrganizations;
+  return { ...settings, projectOrganizations };
+}
+
 /** `settings` with one server in a project's overrides set, or removed with `null`; the rest is kept. */
 function setProjectMcpServer(
   settings: ServerSettings,
@@ -385,6 +394,11 @@ export class ServerSettingsService extends Context.Service<
       server: McpServerProjectOverride | null,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
+    /** Callers check first that no project still belongs to it. */
+    readonly removeProjectOrganization: (
+      organizationId: OrganizationId,
+    ) => Effect.Effect<ServerSettings, ServerSettingsError>;
+
     readonly withSettingsSnapshot: <A, E, R>(
       use: (settings: ServerSettings) => Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E | ServerSettingsError, R>;
@@ -453,6 +467,10 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     updateProjectMcpServer: (projectId, name, server) =>
       updateTestSettings((currentSettings) =>
         Effect.succeed(setProjectMcpServer(currentSettings, projectId, name, server)),
+      ),
+    removeProjectOrganization: (organizationId) =>
+      updateTestSettings((currentSettings) =>
+        Effect.succeed(withoutProjectOrganization(currentSettings, organizationId)),
       ),
     withSettingsSnapshot: (use) =>
       writeSemaphore.withPermits(1)(getSettings.pipe(Effect.flatMap(use))),
@@ -1765,6 +1783,10 @@ const make = Effect.gen(function* () {
     updateProjectMcpServer: (projectId, name, server) =>
       updateAndPersistSettings({}, (current) =>
         Effect.succeed(setProjectMcpServer(current, projectId, name, server)),
+      ),
+    removeProjectOrganization: (organizationId) =>
+      updateAndPersistSettings({}, (current) =>
+        Effect.succeed(withoutProjectOrganization(current, organizationId)),
       ),
     withSettingsSnapshot,
     get streamChanges() {

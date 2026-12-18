@@ -2,6 +2,7 @@ import { msg } from "gt-i18n";
 import { translatableMessage } from "../errors/translatable.ts";
 import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import {
+  type OrganizationId,
   type ThreadLinkedPullRequest,
   CommandId,
   CheckpointId,
@@ -63,6 +64,7 @@ interface CommandMetadata {
 }
 
 export interface CreateProjectInput extends CommandMetadata {
+  readonly organizationId?: OrganizationId;
   readonly projectId: ProjectId;
   readonly title: string;
   readonly workspaceRoot: string;
@@ -73,6 +75,7 @@ export interface CreateProjectInput extends CommandMetadata {
 }
 
 export interface UpdateProjectInput extends CommandMetadata {
+  readonly organizationId?: OrganizationId;
   readonly projectId: ProjectId;
   readonly title?: string;
   readonly workspaceRoot?: string;
@@ -474,6 +477,7 @@ const mutateProject = Effect.fn("EnvironmentCommands.mutateProject")(function* (
   mutation:
     | {
         readonly type: "project.create";
+        readonly organizationId?: OrganizationId;
         readonly commandId: CommandId;
         readonly projectId: ProjectId;
         readonly title: string;
@@ -485,6 +489,7 @@ const mutateProject = Effect.fn("EnvironmentCommands.mutateProject")(function* (
       }
     | {
         readonly type: "project.update";
+        readonly organizationId?: OrganizationId;
         readonly commandId: CommandId;
         readonly projectId: ProjectId;
         readonly title?: string;
@@ -513,6 +518,7 @@ export const createProject = Effect.fn("EnvironmentCommands.createProject")(func
     commandId: yield* allocateCommandId(input),
     projectId: input.projectId,
     title: input.title,
+    ...(input.organizationId === undefined ? {} : { organizationId: input.organizationId }),
     workspaceRoot: input.workspaceRoot,
     ...(input.createWorkspaceRootIfMissing === undefined
       ? {}
@@ -532,6 +538,7 @@ export const updateProject = Effect.fn("EnvironmentCommands.updateProject")(func
     type: "project.update",
     commandId: yield* allocateCommandId(input),
     projectId: input.projectId,
+    ...(input.organizationId === undefined ? {} : { organizationId: input.organizationId }),
     ...(input.title === undefined ? {} : { title: input.title }),
     ...(input.workspaceRoot === undefined ? {} : { workspaceRoot: input.workspaceRoot }),
     ...(input.defaultModelSelection === undefined

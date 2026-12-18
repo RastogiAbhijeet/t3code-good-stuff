@@ -1,5 +1,6 @@
 import {
   CommandId,
+  DEFAULT_ORGANIZATION_ID,
   type EnvironmentId,
   linkOriginIsFenced,
   MessageId,
@@ -7,7 +8,9 @@ import {
   ThreadId,
   OrchestratorMcpFailure,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  type OrganizationId,
   ProjectId,
+  type ProjectOrganization,
   type TaskFolderError,
   type Project as ProjectRecord,
   type RunId,
@@ -16,6 +19,7 @@ import {
 } from "@t3tools/contracts";
 import type { Tool } from "effect/ai";
 import * as Digest from "effect/crypto/Digest";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
@@ -34,6 +38,7 @@ import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
+import * as ThreadWorkspaceService from "../../../project/ThreadWorkspaceService.ts";
 import * as Repositories from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
@@ -242,6 +247,24 @@ const withSavedProjectSettings = Effect.gen(function* () {
 const withSavedProjectSettingsAfterCreate = withSavedProjectSettings.pipe(
   Effect.orElseSucceed(() => (project: ProjectRecord) => project),
 );
+
+const readSettings = ServerSettings.ServerSettingsService.pipe(
+  Effect.flatMap((service) => service.getSettings),
+  Effect.mapError(unavailable),
+);
+
+const organizationView = (
+  organizationId: OrganizationId,
+  organization: ProjectOrganization | undefined,
+) => ({
+  organizationId,
+  // Clients show Default in their own language; any stored name is ignored.
+  name: organizationId === DEFAULT_ORGANIZATION_ID ? "Default" : (organization?.name ?? ""),
+  projectsFolder: organization?.projectsFolder ?? null,
+});
+
+const invalidRequest = (message: string) =>
+  new OrchestratorMcpFailure({ code: "invalid_request", message });
 
 const NOTICE_WAIT_MS = 24 * 60 * 60 * 1000;
 
@@ -867,6 +890,9 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           const created = yield* folders
             .createNamedProject({
               name: input.title,
+              ...(input.organizationId === undefined
+                ? {}
+                : { organizationId: input.organizationId }),
               ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
             })
             .pipe(
@@ -914,6 +940,90 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         .update({ ...input, commandId: yield* newCommandId() })
         .pipe(Effect.mapError(projectFailure));
       return (yield* withSavedProjectSettings)(updated);
+    }),
+  ),
+  t3_organization_list: McpToolAccess.reads(() =>
+    Effect.gen(function* () {
+      yield* readCaller();
+      const { projectOrganizations } = yield* readSettings;
+      return {
+        organizations: [
+          organizationView(DEFAULT_ORGANIZATION_ID, projectOrganizations[DEFAULT_ORGANIZATION_ID]),
+          ...Object.entries(projectOrganizations)
+            .filter(([id]) => id !== DEFAULT_ORGANIZATION_ID)
+            .map(([id, organization]) => organizationView(id, organization)),
+        ],
+      };
+    }),
+  ),
+  t3_organization_update: McpToolAccess.writesEnvironment(
+    ({ organizationId, name, projectsFolder }) =>
+      Effect.gen(function* () {
+        if (organizationId === DEFAULT_ORGANIZATION_ID && name !== undefined)
+          return yield* invalidRequest("The default organization cannot be renamed.");
+        if (organizationId === undefined && name === undefined)
+          return yield* invalidRequest("A new organization needs a `name`.");
+        const { projectOrganizations } = yield* readSettings;
+        const current =
+          organizationId === undefined ? undefined : projectOrganizations[organizationId];
+        if (
+          organizationId !== undefined &&
+          organizationId !== DEFAULT_ORGANIZATION_ID &&
+          current === undefined
+        )
+          return yield* invalidRequest(
+            "No such organization. List them with t3_organization_list.",
+          );
+        const id = organizationId ?? (yield* (yield* SecureRandom.SecureRandom).uuidV4());
+        const next = {
+          name: name ?? current?.name ?? "Default",
+          projectsFolder:
+            projectsFolder === undefined ? (current?.projectsFolder ?? null) : projectsFolder,
+        };
+        const settings = yield* ServerSettings.ServerSettingsService.pipe(
+          Effect.flatMap((service) =>
+            service.updateSettings({ projectOrganizations: { [id]: next } }),
+          ),
+          Effect.mapError(unavailable),
+        );
+        return organizationView(id, settings.projectOrganizations[id]);
+      }),
+  ),
+  t3_thread_move: McpToolAccess.writesThreads(
+    ({ threadId }) => [threadId],
+    ({ threadId, projectId }) =>
+      Effect.gen(function* () {
+        const workspaces = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+        return yield* workspaces
+          .moveWorkspace({
+            threadId,
+            target: projectId === null ? { type: "scratch" } : { type: "project", projectId },
+          })
+          .pipe(
+            Effect.mapError(
+              (error) =>
+                new OrchestratorMcpFailure({
+                  // Its reasons are written for users; one without a cause is a refusal.
+                  code: error.cause === undefined ? "invalid_request" : "orchestration_error",
+                  message: error.reason,
+                }),
+            ),
+          );
+      }),
+  ),
+  t3_organization_delete: McpToolAccess.writesEnvironment(({ organizationId }) =>
+    Effect.gen(function* () {
+      const projects = yield* Project.ProjectService;
+      yield* projects
+        .deleteOrganization(organizationId)
+        .pipe(
+          Effect.mapError((error) =>
+            error._tag === "OrganizationDeleteError" && error.cause === undefined
+              ? invalidRequest(error.reason)
+              : unavailable(),
+          ),
+        );
+      return { organizationId };
     }),
   ),
   t3_project_delete: McpToolAccess.writesEnvironment((input) =>

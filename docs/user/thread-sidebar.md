@@ -4,8 +4,9 @@ Use a separate thread for each task. Choose **New worktree** when a task needs i
 
 ## Start a thread
 
-- **Web and desktop**: **New thread** opens the project picker when you have multiple open projects (unless the sidebar is filtered to one project). `Shift`-click to start in the current project. To reuse an existing worktree, choose **New thread in this worktree** from the branch toolbar.
+- **Web and desktop**: With **All organizations** selected, **New chat** starts a project in **Default organization**. Select an organization to start a project there, or select a project to start a chat in that project.
 - **Mobile**: **New thread** uses the current, filtered, or last-opened project. Disable **Settings → General → Use last project** to pick every time.
+- To reuse a worktree that belongs to an existing thread, choose **New thread in this worktree** from the branch toolbar.
 - **Defaults**: New threads inherit your last model and mode unless the project sets its own model default.
 
 ### Start without a project
@@ -64,9 +65,17 @@ While the setting is off for a machine, its threads list as normal threads on ev
 
 Mobile shows groups. Create and edit them on web or desktop. Threads on a machine with an older server cannot join a group until you update it. Rename and ungroup do not reach archived threads, or older settled threads this device has not loaded.
 
-### Group threads by project (beta)
+### Organizations and projects
 
-Enable **Settings → Labs → Boring sidebar (group by project)** on web, desktop, or mobile (per device) to group active threads into collapsible project folders. Pinned threads stay above; Snoozed and Settled stay below. In this mode, the Working section and active thread reordering are disabled (dragging a thread onto the composer on web/desktop still works). On web and desktop, drop a thread on another project's folder to open **Move to project…** with that project chosen.
+Existing projects, including worktrees you added separately, start in **Default organization**. Add an organization from the project picker on web and desktop or from **Settings → Projects** on mobile. Use the checkout's **Organization** control in Project Settings to reassign it. Its files and thread history stay in place, and devices connected to the same machine see the new membership.
+
+On web and desktop, the sidebar lists every visible organization with its projects and chats. Selecting an organization or project highlights it and limits search and new chats to it; other chats stay listed. Expand or collapse any organization without changing which scope you use to search or start chats. An organization can specify a default folder for new projects on its machine. Set a different project location when you create the project to override that folder.
+
+On mobile, enable **Settings → Labs → Boring sidebar (group by project)** (per device) to group active threads into collapsible project folders. Pinned threads stay above; Snoozed and Settled stay below.
+
+On web and desktop, use the eye icon beside an organization to hide its branch from the sidebar. Restore it from **Hidden organizations** in the sidebar. This display preference is saved in the current client; it does not archive or settle anything. Search and project pickers still include hidden organizations.
+
+To delete an organization, move all of its projects to another organization first, including archived ones. Then choose **Delete organization** in its settings. **Default organization** cannot be deleted.
 
 ## Settle, snooze, and archive
 
@@ -98,7 +107,7 @@ The server automatically links open PRs matching an unsettled thread's branch. O
 
 ## Find and reference work
 
-- **Command palette** (`Cmd/Ctrl+K`): Searches threads across connected environments by title, branch, PR, project, and message contents (use `"exact phrase"` for exact matches). On mobile, use the thread list search (or `Cmd+K` on iPad with a keyboard).
+- **Command palette** (`Cmd/Ctrl+K`): Searches threads within the selected scope by title, branch, PR, project, and message contents (use `"exact phrase"` for exact matches). On mobile, use the thread list search (or `Cmd+K` on iPad with a keyboard).
 - **Copy reference**: Copies the linked PR URL if one exists, otherwise a thread link that pastes into any composer as a thread chip. Use **Copy → Thread link** (or **Copy thread** on mobile) to force a thread link, or **Thread ID** for scripts and the `t3` CLI.
 
 ## Usage limits, subagents, and thread details

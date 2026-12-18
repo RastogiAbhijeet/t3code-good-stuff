@@ -1,3 +1,10 @@
+import {
+  buildOrganizationThreadScopes,
+  groupOrganizationFolderRows,
+  type OrganizationFolderListItem,
+} from "@t3tools/client-runtime/state/home-project-scopes";
+import { OrganizationFolderRow } from "../threads/OrganizationFolderRow";
+import { useServerConfigs } from "../../state/entities";
 import { useGT, useMessages } from "gt-react-native";
 
 import { useContentTopInset } from "../../components/ui/useBarInset";
@@ -189,7 +196,7 @@ interface HomeScreenProps {
 
 const ESTIMATED_THREAD_LIST_V2_ROW_HEIGHT = 72;
 
-type HomeListItem = ThreadListV2ListItem | ThreadListV2ShelfSpacerItem;
+type HomeListItem = ThreadListV2ListItem | ThreadListV2ShelfSpacerItem | OrganizationFolderListItem;
 // Rows away from the viewport skip their swipe actions (see
 // swipe-row-activation), so render further ahead: a fast fling then reaches
 // rows that are already built instead of rows still being rebuilt.
@@ -409,7 +416,13 @@ export function HomeScreen(props: HomeScreenProps) {
     return map;
   })();
 
+  const serverConfigs = useServerConfigs();
+  const organizationScopes = useMemo(
+    () => buildOrganizationThreadScopes(projects, serverConfigs, selectedEnvironmentId, m),
+    [projects, serverConfigs, selectedEnvironmentId, m],
+  );
   const v2ProjectScopeKey = props.selectedProjectKey;
+  const organizationScope = organizationScopes.find((scope) => scope.key === v2ProjectScopeKey);
   // An archived project's filter reads as all projects, matching the filter menu.
   const v2ScopedProjectGroup = findHomeProjectScope(
     pickableProjectGroups(projectScopes),
@@ -441,7 +454,7 @@ export function HomeScreen(props: HomeScreenProps) {
     projects: props.projects,
     environmentLabelsById,
     environmentIds: searchEnvironmentIds,
-    projectRefs: v2ScopedProjectGroup?.projectRefs ?? null,
+    projectRefs: organizationScope?.projectRefs ?? v2ScopedProjectGroup?.projectRefs ?? null,
     query: props.searchQuery,
   });
   const handleSettleThread = props.onSettleThread;
@@ -471,15 +484,20 @@ export function HomeScreen(props: HomeScreenProps) {
     loaded: shelfPreferencesLoaded,
     settledShelfExpanded,
     snoozedShelfExpanded,
-    workingShelfEnabled,
-    workingShelfExpanded,
+    workingShelfEnabled: workingShelfPreference,
     boringSidebarEnabled,
+    workingShelfExpanded,
     collapsedProjectFolderKeys,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
     toggleProjectFolder,
   } = useThreadListV2ShelfPreferences();
+  const [collapsedOrganizations, setCollapsedOrganizations] = useState<ReadonlySet<string>>(
+    new Set(),
+  );
+  const organizationFoldersEnabled = organizationScopes.length > 0;
+  const workingShelfEnabled = workingShelfPreference && !boringSidebarEnabled;
   const {
     projectFolders,
     scopeByKey: folderScopeByKey,
@@ -487,10 +505,11 @@ export function HomeScreen(props: HomeScreenProps) {
     toggleShowAll: toggleProjectFolderShowAll,
     resolveNewThreadProject,
   } = useThreadListProjectFolders({
-    enabled: boringSidebarEnabled,
+    enabled: organizationFoldersEnabled,
     projectScopes,
     threads: props.threads,
-    filterScope: v2ScopedProjectGroup,
+    filterScope: null,
+    keepEmpty: true,
     collapsedKeys: collapsedProjectFolderKeys,
     selectedThreadKey,
   });
@@ -522,7 +541,7 @@ export function HomeScreen(props: HomeScreenProps) {
     threads: props.threads,
     pendingTasks: props.pendingTasks,
     environmentId: props.selectedEnvironmentId,
-    projectRefs: v2ScopedProjectGroup === null ? null : v2ScopedProjectGroup.projectRefs,
+    projectRefs: organizationScope?.projectRefs ?? v2ScopedProjectGroup?.projectRefs ?? null,
     searchQuery: props.searchQuery,
     searchMatches: threadSearchMatchByKey,
     projectTitleByKey: searchProjectTitleByKey,
@@ -589,12 +608,22 @@ export function HomeScreen(props: HomeScreenProps) {
     actions: props.bulkActions,
     onBeforeEnterSelection: () => openSwipeableRef.current?.close(),
   });
-  const homeListItems = insertThreadListShelfSpacer(threadListV2Items);
+  const itemsWithSpacer = insertThreadListShelfSpacer(threadListV2Items);
+  const homeListItems =
+    hasSearchQuery || serverConfigs.size === 0
+      ? itemsWithSpacer
+      : groupOrganizationFolderRows(
+          itemsWithSpacer,
+          folderScopeByKey,
+          organizationScopes,
+          collapsedOrganizations,
+        );
   const hasAnyThreads =
+    serverConfigs.size > 0 ||
     props.threads.some((thread) => thread.archivedAt === null) ||
     props.pendingTasks.length > 0 ||
     threadListV2Layout.settledCount > 0 ||
-    (boringSidebarEnabled &&
+    (organizationFoldersEnabled &&
       (props.projects.some((project) => project.pinnedAt != null && project.archivedAt == null) ||
         v2ScopedProjectGroup !== null ||
         (threadListV2Layout.projectFolders?.length ?? 0) > 0));
@@ -606,7 +635,7 @@ export function HomeScreen(props: HomeScreenProps) {
         ? workspace.bottomClearance
         : Math.max(insets.bottom, 16, (fabTop ?? 0) + 12),
   );
-  const listMounted = hasAnyThreads && (Platform.OS !== "android" || threadListV2Items.length > 0);
+  const listMounted = hasAnyThreads && (Platform.OS !== "android" || homeListItems.length > 0);
   // Android unmounts the list for an empty search. A remount measures rows afresh, so a pixel
   // offset drifts; anchor on the row that was at the top when returning to the unfiltered list.
   const [lastListMounted, setLastListMounted] = useState(listMounted);
@@ -656,6 +685,22 @@ export function HomeScreen(props: HomeScreenProps) {
   };
 
   const renderV2Item = ({ item }: { readonly item: HomeListItem }) => {
+    if (item.type === "organization-folder")
+      return (
+        <OrganizationFolderRow
+          item={item}
+          selected={v2ProjectScopeKey === item.key}
+          environmentId={selectedEnvironmentId}
+          onSelect={() => props.onProjectChange(item.key)}
+          onToggle={() =>
+            setCollapsedOrganizations((current) => {
+              const next = new Set(current);
+              if (!next.delete(item.id)) next.add(item.id);
+              return next;
+            })
+          }
+        />
+      );
     if (item.type === "v2-shelf-spacer") {
       return <ThreadListV2ShelfSpacer store={shelfAnchor.store} />;
     }
@@ -704,6 +749,8 @@ export function HomeScreen(props: HomeScreenProps) {
             (id) => rowPermissionsByEnvironmentId.get(id)?.canOperateThread ?? false,
           ),
         onNewThreadInProject,
+        onSelect: props.onProjectChange,
+        selectedKey: v2ProjectScopeKey,
         onToggle: toggleProjectFolder,
         onToggleShowAll: toggleProjectFolderShowAll,
         pane: sidebarSurface ? "sidebar" : "screen",
@@ -937,17 +984,20 @@ export function HomeScreen(props: HomeScreenProps) {
         <ThreadListFilters
           gutter={sidebarSurface ? 8 : 0}
           environments={props.environments}
-          projects={pickableProjectGroups(
-            sortHomeProjectScopes({
-              scopes: projectScopes,
-              threads: props.threads,
-              pendingTasks: [],
-              projectSortOrder: "updated_at",
-            }),
-          ).map((scope) => ({
-            key: scope.key,
-            label: scope.title,
-          }))}
+          projects={[
+            ...organizationScopes,
+            ...pickableProjectGroups(
+              sortHomeProjectScopes({
+                scopes: projectScopes,
+                threads: props.threads,
+                pendingTasks: [],
+                projectSortOrder: "updated_at",
+              }),
+            ).map((scope) => ({
+              key: scope.key,
+              label: scope.title,
+            })),
+          ]}
           selectedEnvironmentId={props.selectedEnvironmentId}
           selectedProjectKey={props.selectedProjectKey}
           onEnvironmentChange={props.onEnvironmentChange}

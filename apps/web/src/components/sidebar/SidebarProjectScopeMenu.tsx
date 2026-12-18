@@ -2,6 +2,7 @@ import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import type {
   EnvironmentId,
+  OrganizationId,
   EnvironmentMachineKind,
   ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
@@ -40,6 +41,8 @@ import { TooltipScrollDismissArea } from "../ui/tooltip";
 import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
 
 const ALL_PROJECTS_SCOPE_VALUE = "all";
+const ADD_ORGANIZATION = "add-organization";
+const organizationScopeKey = (id: OrganizationId) => `scope-organization:${id}`;
 
 const EMPTY_PROJECT_GROUP_MAP: ReadonlyMap<string, SidebarProjectSnapshot> = new Map();
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
@@ -65,6 +68,10 @@ function ProjectScopeRowIcon(props: {
 }
 
 export interface SidebarProjectScopeMenuProps {
+  readonly organizations?: ReadonlyMap<OrganizationId, string> | undefined;
+  readonly organizationId?: OrganizationId | null;
+  readonly onSelectOrganization?: (id: OrganizationId) => void;
+  readonly onAddOrganization?: (() => void) | undefined;
   readonly scopeGroups: readonly SidebarProjectSnapshot[];
   readonly scopedProjectGroups: readonly SidebarProjectSnapshot[];
   readonly projectScopeKeys: readonly string[];
@@ -83,6 +90,10 @@ export interface SidebarProjectScopeMenuProps {
  * list work out of `Sidebar` so opening or filtering never re-renders thread rows.
  */
 export function SidebarProjectScopeMenu({
+  organizations,
+  organizationId,
+  onSelectOrganization,
+  onAddOrganization,
   scopeGroups,
   scopedProjectGroups,
   projectScopeKeys,
@@ -110,9 +121,14 @@ export function SidebarProjectScopeMenu({
 
   // Keeping string keys available while closed lets Base UI track selectedIndex before open
   // without allocating row maps or search sets.
+  const organizationKeys = new Map(
+    Array.from(organizations ?? [], ([id, name]) => [organizationScopeKey(id), { id, name }]),
+  );
   const baseKeys: readonly string[] = [
     ADD_PROJECT_SCOPE_ITEM_VALUE,
     ALL_PROJECTS_SCOPE_VALUE,
+    ...(onAddOrganization ? [ADD_ORGANIZATION] : []),
+    ...organizationKeys.keys(),
     ...scopeGroups.map((project) => project.projectKey),
   ];
   const projectGroupByScopeKey: ReadonlyMap<string, SidebarProjectSnapshot> = hasPopupContent
@@ -129,8 +145,12 @@ export function SidebarProjectScopeMenu({
   const selectedKey =
     projectScopeKeys.length > 1
       ? null
-      : (orderedKeys.find((key) => key === (projectScopeKeys[0] ?? ALL_PROJECTS_SCOPE_VALUE)) ??
-        ALL_PROJECTS_SCOPE_VALUE);
+      : (orderedKeys.find(
+          (key) =>
+            key ===
+            (projectScopeKeys[0] ??
+              (organizationId ? organizationScopeKey(organizationId) : ALL_PROJECTS_SCOPE_VALUE)),
+        ) ?? ALL_PROJECTS_SCOPE_VALUE);
 
   const initialSelectedIndex =
     hasPopupContent && projectScopeKeys.length > 0 ? orderedKeys.indexOf(projectScopeKeys[0]!) : -1;
@@ -143,6 +163,8 @@ export function SidebarProjectScopeMenu({
           if (key === ALL_PROJECTS_SCOPE_VALUE || key === ADD_PROJECT_SCOPE_ITEM_VALUE) {
             return false;
           }
+          const org = organizationKeys.get(key);
+          if (org) return baseFilter.contains(org.name.normalize("NFC"), normalizedQuery);
           const project = projectGroupByScopeKey.get(key);
           return (
             project !== undefined &&
@@ -152,7 +174,11 @@ export function SidebarProjectScopeMenu({
 
   const labelForKey = (key: string) => {
     if (key === ADD_PROJECT_SCOPE_ITEM_VALUE) return gt`Add project`;
-    if (key === ALL_PROJECTS_SCOPE_VALUE) return gt`All projects`;
+    if (key === ADD_ORGANIZATION) return gt`Add organization`;
+    if (key === ALL_PROJECTS_SCOPE_VALUE)
+      return organizations ? gt`All organizations` : gt`All projects`;
+    const org = organizationKeys.get(key);
+    if (org) return org.name;
     return projectGroupByScopeKey.get(key)?.displayName ?? key;
   };
 
@@ -173,6 +199,16 @@ export function SidebarProjectScopeMenu({
   };
 
   const commitKeySelection = (key: string) => {
+    if (key === ADD_ORGANIZATION) {
+      dispatchMenu({ type: "open-changed", open: false });
+      onAddOrganization?.();
+      return;
+    }
+    const org = organizationKeys.get(key);
+    if (org) {
+      onSelectOrganization?.(org.id);
+      return;
+    }
     if (key === ADD_PROJECT_SCOPE_ITEM_VALUE) {
       dispatchMenu({ type: "open-changed", open: false });
       onOpenAddProject();
@@ -225,6 +261,7 @@ export function SidebarProjectScopeMenu({
         }
         if (!key) return;
         if (
+          projectGroupByScopeKey.has(key) &&
           key !== ADD_PROJECT_SCOPE_ITEM_VALUE &&
           key !== ALL_PROJECTS_SCOPE_VALUE &&
           eventDetails.event instanceof MouseEvent &&
@@ -242,16 +279,22 @@ export function SidebarProjectScopeMenu({
         render={
           <SidebarHeaderIconButton
             label={
-              scopedProjectGroups.length > 0
-                ? gt`Projects: ${{
-                    projects: scopedProjectGroups.map((project) => project.displayName).join(", "),
-                  }}`
-                : gt`Projects`
+              organizationId
+                ? (organizations?.get(organizationId) ?? gt`Organizations`)
+                : scopedProjectGroups.length > 0
+                  ? gt`Projects: ${{
+                      projects: scopedProjectGroups
+                        .map((project) => project.displayName)
+                        .join(", "),
+                    }}`
+                  : gt`Projects`
             }
           />
         }
       >
-        {scopedProjectGroups.length > 1 ? (
+        {organizationId ? (
+          <FolderIcon className="size-4" />
+        ) : scopedProjectGroups.length > 1 ? (
           <span className="flex shrink-0">
             {scopedProjectGroups.slice(0, 2).map((project, index) => (
               <span
@@ -343,7 +386,7 @@ export function SidebarProjectScopeMenu({
           aria-multiselectable
           renderItem={(key, index) => {
             const label = labelForKey(key);
-            if (key === ADD_PROJECT_SCOPE_ITEM_VALUE) {
+            if (key === ADD_PROJECT_SCOPE_ITEM_VALUE || key === ADD_ORGANIZATION) {
               return (
                 <ComboboxItem
                   key={key}
@@ -361,9 +404,7 @@ export function SidebarProjectScopeMenu({
               );
             }
             const project = projectGroupByScopeKey.get(key) ?? null;
-            const isSelected = project
-              ? projectScopeKeySet.has(key)
-              : projectScopeKeys.length === 0;
+            const isSelected = project ? projectScopeKeySet.has(key) : key === selectedKey;
             return (
               <ComboboxItem
                 key={key}

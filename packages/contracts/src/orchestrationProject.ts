@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { OrganizationId } from "./organization.ts";
 
 import { IsoDateTime, NonBlankString, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { RepositoryIdentity, ThreadEnvMode } from "./environment.ts";
@@ -6,6 +7,7 @@ import { ModelSelection } from "./modelSelection.ts";
 import { ProjectScript, ProjectTrackedFolders, ReceivedProjectIcon } from "./project.ts";
 
 export const OrchestrationProjectShell = Schema.Struct({
+  organizationId: Schema.optional(OrganizationId),
   id: ProjectId,
   title: TrimmedNonEmptyString,
   // Set once someone renames the project. A folder-default title can equal the

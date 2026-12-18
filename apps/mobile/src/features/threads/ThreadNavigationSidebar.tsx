@@ -1,3 +1,10 @@
+import {
+  buildOrganizationThreadScopes,
+  groupOrganizationFolderRows,
+  type OrganizationFolderListItem,
+} from "@t3tools/client-runtime/state/home-project-scopes";
+import { OrganizationFolderRow } from "./OrganizationFolderRow";
+import { useServerConfigs } from "../../state/entities";
 import { useGT, useMessages } from "gt-react-native";
 import { useActiveNewTask } from "../../state/active-new-task";
 import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
@@ -116,6 +123,7 @@ import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-con
 import { useThreadListSelection } from "./ThreadListSelectionBar";
 
 type SidebarListItem =
+  | OrganizationFolderListItem
   | ThreadListV2ListItem
   | ThreadListV2ShelfSpacerItem
   | {
@@ -243,6 +251,15 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       ),
     [projects, options.selectedEnvironmentId, options.projectGroupingMode, messages],
   );
+  const serverConfigs = useServerConfigs();
+  const filterEnvironmentId = options.selectedEnvironmentId;
+  const organizationScopes = useMemo(
+    () => buildOrganizationThreadScopes(projects, serverConfigs, filterEnvironmentId, messages),
+    [projects, serverConfigs, filterEnvironmentId, messages],
+  );
+  const organizationScope = organizationScopes.find(
+    (scope) => scope.key === options.selectedProjectKey,
+  );
   const projectFilterOptions = pickableProjectGroups(
     sortHomeProjectScopes({
       scopes: projectScopes,
@@ -286,10 +303,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     projects,
     environmentLabelsById,
     environmentIds: searchEnvironmentIds,
-    projectRefs: selectedProjectScope?.projectRefs ?? null,
+    projectRefs: organizationScope?.projectRefs ?? selectedProjectScope?.projectRefs ?? null,
     query: props.searchQuery,
   });
-  const selectedProjectKey = selectedProjectScope?.key ?? null;
+  const selectedProjectKey = organizationScope?.key ?? selectedProjectScope?.key ?? null;
   const projectByKey = useMemo(() => {
     const map = new Map<string, EnvironmentProject>();
     for (const project of projects) {
@@ -321,15 +338,20 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     loaded: shelfPreferencesLoaded,
     settledShelfExpanded,
     snoozedShelfExpanded,
-    workingShelfEnabled,
-    workingShelfExpanded,
+    workingShelfEnabled: workingShelfPreference,
     boringSidebarEnabled,
+    workingShelfExpanded,
     collapsedProjectFolderKeys,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
     toggleProjectFolder,
   } = useThreadListV2ShelfPreferences();
+  const [collapsedOrganizations, setCollapsedOrganizations] = useState<ReadonlySet<string>>(
+    new Set(),
+  );
+  const organizationFoldersEnabled = organizationScopes.length > 0;
+  const workingShelfEnabled = workingShelfPreference && !boringSidebarEnabled;
   const {
     projectFolders,
     scopeByKey: folderScopeByKey,
@@ -337,10 +359,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     toggleShowAll: toggleProjectFolderShowAll,
     resolveNewThreadProject,
   } = useThreadListProjectFolders({
-    enabled: boringSidebarEnabled,
+    enabled: organizationFoldersEnabled,
     projectScopes,
     threads: launchingThreads,
-    filterScope: selectedProjectScope,
+    filterScope: null,
+    keepEmpty: true,
     collapsedKeys: collapsedProjectFolderKeys,
     selectedThreadKey,
   });
@@ -371,7 +394,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     threads: launchingThreads,
     pendingTasks,
     environmentId: options.selectedEnvironmentId,
-    projectRefs: selectedProjectScope === null ? null : selectedProjectScope.projectRefs,
+    projectRefs: organizationScope?.projectRefs ?? selectedProjectScope?.projectRefs ?? null,
     searchQuery: props.searchQuery,
     searchMatches: threadSearchMatchByKey,
     projectTitleByKey: searchProjectTitleByKey,
@@ -427,7 +450,16 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           },
         ]
       : threadListV2Items;
-  const listItems: readonly SidebarListItem[] = insertThreadListShelfSpacer(baseListItems);
+  const itemsWithSpacer = insertThreadListShelfSpacer(baseListItems);
+  const listItems: readonly SidebarListItem[] =
+    searching || serverConfigs.size === 0
+      ? itemsWithSpacer
+      : groupOrganizationFolderRows(
+          itemsWithSpacer,
+          folderScopeByKey,
+          organizationScopes,
+          collapsedOrganizations,
+        );
   const iosListPaddingBottom = Math.max(noticeClearance, Math.max(insets.bottom, 16) + 16);
   const androidListPaddingBottom = Math.max(
     // The list ends this inset above the bottom the notice measures from.
@@ -540,6 +572,22 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   };
   const renderListItem = ({ item }: { readonly item: SidebarListItem }) => {
     switch (item.type) {
+      case "organization-folder":
+        return (
+          <OrganizationFolderRow
+            item={item}
+            selected={selectedProjectKey === item.key}
+            environmentId={filterEnvironmentId}
+            onSelect={() => setSelectedProjectKey(item.key)}
+            onToggle={() =>
+              setCollapsedOrganizations((current) => {
+                const next = new Set(current);
+                if (!next.delete(item.id)) next.add(item.id);
+                return next;
+              })
+            }
+          />
+        );
       case "v2-shelf-spacer":
         return <ThreadListV2ShelfSpacer store={shelfAnchor.store} />;
       case "v2-pending": {
@@ -680,6 +728,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
               (id) => rowPermissionsByEnvironmentId.get(id)?.canOperateThread ?? false,
             ),
           onNewThreadInProject,
+          onSelect: setSelectedProjectKey,
+          selectedKey: selectedProjectKey,
           onToggle: toggleProjectFolder,
           onToggleShowAll: toggleProjectFolderShowAll,
           pane: "sidebar",
@@ -741,7 +791,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         items: buildHomeListFilterMenuItems(
           {
             environments,
-            projects: projectFilterOptions,
+            projects: [...organizationScopes, ...projectFilterOptions],
             selectedEnvironmentId: options.selectedEnvironmentId,
             selectedProjectKey,
             onEnvironmentChange: setSelectedEnvironmentId,

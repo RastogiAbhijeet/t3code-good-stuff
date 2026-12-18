@@ -1,3 +1,6 @@
+import { Input } from "./ui/input";
+import { useUiStateStore } from "../uiStateStore";
+import { DEFAULT_ORGANIZATION_ID } from "@t3tools/contracts";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
@@ -651,6 +654,7 @@ function OpenCommandPaletteDialog(props: {
   const [newProjectFlow, setNewProjectFlow] = useState<{
     readonly environmentId: EnvironmentId;
     readonly sourcesEnvironmentId: EnvironmentId | null;
+    projectsFolder?: string;
   } | null>(null);
   const [newProjectPublishes, setNewProjectPublishes] = useState(false);
   const [newProjectPublishKind, setNewProjectPublishKind] =
@@ -744,6 +748,25 @@ function OpenCommandPaletteDialog(props: {
   const [isRemoteProjectCloning, setIsRemoteProjectCloning] = useState(false);
   const { environmentLabelById, projectEnvironmentLocationById } = useEnvironmentLookups();
   const projectGroups = useSortedProjectGroups(environmentLabelById);
+  const organizationScope = useUiStateStore((store) => store.sidebarOrganizationScope);
+  const projectScopeKeys = useUiStateStore((store) => store.sidebarProjectScopeKeys);
+  const scopeGroups = projectGroups.filter((group) =>
+    organizationScope !== null
+      ? (group.organizationId ?? DEFAULT_ORGANIZATION_ID) === organizationScope
+      : projectScopeKeys.includes(group.projectKey),
+  );
+  const newProjectOrganizationId =
+    organizationScope ??
+    (scopeGroups.length === 1 ? scopeGroups[0]?.organizationId : undefined) ??
+    DEFAULT_ORGANIZATION_ID;
+  const scopedProjectRefs =
+    organizationScope !== null || scopeGroups.length > 0
+      ? scopeGroups.flatMap((group) => group.memberProjectRefs)
+      : null;
+  const scopedTargetKeys =
+    scopedProjectRefs === null
+      ? null
+      : new Set(scopedProjectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`));
   const contextualProjectRef = resolveThreadActionProjectRef({
     activeDraftThread,
     activeThread: activeThread ?? undefined,
@@ -1086,7 +1109,12 @@ function OpenCommandPaletteDialog(props: {
           ? undefined
           : projectPickerEntries.find((entry) => entry.isPreferred);
       const projectItems = buildNewThreadInProjectItems({
-        projects: pickerProjects.filter((project) => !isScratch(project)),
+        projects: pickerProjects.filter(
+          (project) =>
+            !isScratch(project) &&
+            (scopedTargetKeys === null ||
+              scopedTargetKeys.has(`${project.environmentId}:${project.id}`)),
+        ),
         currentProjectKey: currentEntry
           ? `${currentEntry.targetProject.environmentId}:${currentEntry.targetProject.id}`
           : null,
@@ -1110,7 +1138,7 @@ function OpenCommandPaletteDialog(props: {
           );
         },
       });
-      if (scratchTargetEnvironmentId === null) return projectItems;
+      if (scratchTargetEnvironmentId === null || scopedTargetKeys !== null) return projectItems;
 
       const noProjectIndex = newThreadNoProjectIndex(
         projectPickerEntries.map(({ group, targetProject, isPreferred }) => ({
@@ -1158,6 +1186,7 @@ function OpenCommandPaletteDialog(props: {
   } = useCommandPaletteThreadItems({
     activeThread: activeThread ?? null,
     threadSearchQuery,
+    scopedProjectRefs,
     hasInteractedWithResults:
       threadSearchQuery.length > 0 && interactedSearchQuery === threadSearchQuery,
   });
@@ -1263,9 +1292,15 @@ function OpenCommandPaletteDialog(props: {
     });
   };
 
-  const newProjectsRootFor = (environmentId: EnvironmentId | null): string | null =>
-    environments.find((environment) => environment.environmentId === environmentId)?.serverConfig
-      ?.newProjectsRoot ?? null;
+  const newProjectsRootFor = (environmentId: EnvironmentId | null): string | null => {
+    const config = environments.find(
+      (environment) => environment.environmentId === environmentId,
+    )?.serverConfig;
+    const organization = config?.settings?.projectOrganizations?.[newProjectOrganizationId];
+    if (newProjectOrganizationId !== DEFAULT_ORGANIZATION_ID && organization === undefined)
+      return null;
+    return organization?.projectsFolder ?? config?.newProjectsRoot ?? null;
+  };
 
   const offeredProvidersFor = (environmentId: EnvironmentId | null) =>
     environments.find((environment) => environment.environmentId === environmentId)?.serverConfig
@@ -2533,6 +2568,10 @@ function OpenCommandPaletteDialog(props: {
         {
           environmentId: newProjectFlow.environmentId,
           name: newProjectName,
+          organizationId: newProjectOrganizationId,
+          ...(newProjectFlow.projectsFolder?.trim()
+            ? { projectsFolder: newProjectFlow.projectsFolder.trim() }
+            : {}),
           publishTo: newProjectPublishes ? newProjectPublishTarget : null,
         },
         (projectRef, project) => openSyncedProject(projectRef, project, projectOpen),
@@ -2834,7 +2873,10 @@ function OpenCommandPaletteDialog(props: {
     group.value === "directories" ? { ...group, label: gt`Select where to clone` } : group,
   );
 
-  const newProjectsRoot = newProjectFlow ? newProjectsRootFor(newProjectFlow.environmentId) : null;
+  const defaultNewProjectsRoot = newProjectFlow
+    ? newProjectsRootFor(newProjectFlow.environmentId)
+    : null;
+  const newProjectsRoot = newProjectFlow?.projectsFolder?.trim() || defaultNewProjectsRoot;
   const newProjectPathPreview =
     newProjectsRoot === null ? null : getNewProjectPathPreview(newProjectsRoot, newProjectName);
   const newProjectPublishToggleValue = "new-project:publish";
@@ -3618,6 +3660,26 @@ function OpenCommandPaletteDialog(props: {
       showBackHint={isSubmenu}
       value={query}
     >
+      {newProjectFlow !== null ? (
+        <div className="px-3 pt-2">
+          <Input
+            aria-label={gt`Project location (optional)`}
+            placeholder={defaultNewProjectsRoot ?? gt`Project location (optional)`}
+            value={newProjectFlow.projectsFolder ?? ""}
+            onChange={(event) => {
+              const projectsFolder = event.target.value;
+              setNewProjectFlow((flow) => (flow === null ? null : { ...flow, projectsFolder }));
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                event.stopPropagation();
+                void submitNewProject();
+              }
+            }}
+          />
+        </div>
+      ) : null}
       {newProjectPathPreview !== null ? (
         <NewProjectSummary
           name={newProjectName}

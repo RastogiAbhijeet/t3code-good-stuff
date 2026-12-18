@@ -5,11 +5,18 @@ import { useNavigation } from "@react-navigation/native";
 import {
   claimThreadOpen,
   filterSearchableThreads,
+  groupProjectIdsByEnvironment,
   nextShownOrder,
   threadSearchSubject,
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
+import {
+  buildHomeProjectScopes,
+  buildOrganizationThreadScopes,
+  resolveHomeProjectFilterScope,
+} from "@t3tools/client-runtime/state/home-project-scopes";
+import { useHomeListOptions } from "../home/home-list-options";
 import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts";
 import {
   foldSearchQuery,
@@ -245,7 +252,7 @@ export function CommandPalette(props: {
   const runCommand = props.onCommand;
   const projects = useProjects();
   const sidebarOrderedProjects = useProjectsInSidebarOrder(projects);
-  const threads = useVisibleThreadShells();
+  const allThreads = useVisibleThreadShells();
   const activeThreadRef = parseActiveThreadPath(props.pathname);
   const activeThread = useThreadShell(activeThreadRef);
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
@@ -285,12 +292,41 @@ export function CommandPalette(props: {
         : undefined,
     [environments.length, savedConnectionsById, searchEnvironmentIds],
   );
-  const search = useThreadSearch(
-    searchEnvironmentIds,
-    query.startsWith(">") ? "" : query,
-    environmentLabels === undefined ? {} : { environmentLabels },
-  );
   const serverConfigs = useServerConfigs();
+  const { options } = useHomeListOptions(
+    new Set(environments.map((environment) => environment.environmentId)),
+  );
+  const orgScope = buildOrganizationThreadScopes(
+    projects,
+    serverConfigs,
+    options.selectedEnvironmentId,
+  ).find((scope) => scope.key === options.selectedProjectKey);
+  const projectScope = resolveHomeProjectFilterScope(
+    buildHomeProjectScopes({
+      projects,
+      environmentId: options.selectedEnvironmentId,
+      projectGroupingMode: options.projectGroupingMode,
+    }),
+    projects,
+    options,
+  );
+  const scopeRefs = orgScope?.projectRefs ?? projectScope?.projectRefs ?? null;
+  const scopedProjectKeys =
+    scopeRefs === null
+      ? null
+      : new Set(scopeRefs.map((ref) => scopedProjectKey(ref.environmentId, ref.projectId)));
+  const threads =
+    scopedProjectKeys === null
+      ? allThreads
+      : allThreads.filter((thread) =>
+          scopedProjectKeys.has(scopedProjectKey(thread.environmentId, thread.projectId)),
+        );
+  const search = useThreadSearch(searchEnvironmentIds, query.startsWith(">") ? "" : query, {
+    ...(environmentLabels === undefined ? {} : { environmentLabels }),
+    ...(scopeRefs === null
+      ? {}
+      : { projectIdsByEnvironment: groupProjectIdsByEnvironment(scopeRefs) }),
+  });
   const startTriage = useStartTriage();
   const newTaskFlow = useNewTaskFlow();
   const draftEnvironmentId =
@@ -493,7 +529,12 @@ export function CommandPalette(props: {
       }
     }
     const projectItems: CommandPaletteItem[] = sidebarOrderedProjects
-      .filter((project) => project.archivedAt == null)
+      .filter(
+        (project) =>
+          project.archivedAt == null &&
+          (scopedProjectKeys === null ||
+            scopedProjectKeys.has(scopedProjectKey(project.environmentId, project.id))),
+      )
       .map((project) => {
         const pathTerm = projectSearchPathTerm(project.workspaceRoot);
         return {
@@ -567,6 +608,7 @@ export function CommandPalette(props: {
     selectDetail,
     startTriage,
     threads,
+    scopedProjectKeys,
     triageEnvironmentId,
     gt,
   ]);

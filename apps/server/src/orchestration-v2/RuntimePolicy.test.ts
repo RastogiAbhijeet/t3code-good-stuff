@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  DEFAULT_ORGANIZATION_ID,
   type ManagedPolicySummary,
   type ModelSelection,
   type OrchestrationV2AppThread,
@@ -118,6 +119,7 @@ const layerWithPolicy = (
           Effect.succeedSome({
             projectId,
             title: "Project",
+            organizationId: DEFAULT_ORGANIZATION_ID,
             workspaceRoot: "/project-root",
             defaultModelSelection: null,
             defaultThreadEnvMode: null,

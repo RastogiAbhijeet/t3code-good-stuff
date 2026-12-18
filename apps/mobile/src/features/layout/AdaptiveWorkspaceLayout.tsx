@@ -1,3 +1,5 @@
+import { DEFAULT_ORGANIZATION_ID } from "@t3tools/contracts";
+import { environmentServerConfigsAtom } from "../../state/server";
 import { useGT } from "gt-react-native";
 import { AndroidHomeFabLayout } from "../home/AndroidHomeFab";
 import {
@@ -16,7 +18,7 @@ import {
 } from "./adaptive-workspace-context";
 import { threadSelectionDeferral } from "./deferred-navigation";
 import { uuidv4 } from "../../lib/uuid";
-import { EnvironmentId, ThreadId, type SidebarProjectGroupingMode } from "@t3tools/contracts";
+import { type SidebarProjectGroupingMode } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import {
   CommonActions,
@@ -65,7 +67,7 @@ import {
 import type { ThreadListFilters } from "../../persistence/mobile-preferences";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useProjects } from "../../state/entities";
-import { environmentThreadShells } from "../../state/threads";
+
 import { withKnownPullRequestSummary } from "../../state/use-thread-pr";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { workspaceConnections } from "../../state/workspace";
@@ -622,27 +624,6 @@ function AdaptiveWorkspaceLayoutContent(
     Platform.OS === "android" && androidSettingsOpen && !layout.usesSplitView;
   // Reads the open page when pressed, so the layout context doesn't change on every navigation.
   const handleStartNewTask = () => {
-    const state = rootStackState(navigation);
-    const currentRoute = workspaceRoutesOf(
-      state?.routes.slice(0, state.index + 1) ?? [],
-    ).workspace.at(-1);
-    const params =
-      currentRoute?.name === "Thread"
-        ? (currentRoute.params as ReactNavigation.RootParamList["Thread"])
-        : undefined;
-    const first = (value: string | string[] | undefined) =>
-      Array.isArray(value) ? value[0] : value;
-    const environmentId = first(params?.environmentId);
-    const threadId = first(params?.threadId);
-    // The full index, not the sidebar list: subagent and archived threads are current threads too.
-    const projectId =
-      environmentId && threadId
-        ? appAtomRegistry
-            .get(
-              environmentThreadShells.environmentThreadIndexAtom(EnvironmentId.make(environmentId)),
-            )
-            .get(ThreadId.make(threadId))?.projectId
-        : undefined;
     const preferences = appAtomRegistry.get(mobilePreferencesAtom);
     const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
     const listFilters = saved?.threadListFilters;
@@ -658,26 +639,41 @@ function AdaptiveWorkspaceLayoutContent(
         .filter((environment) => environment.connectionState === "connected")
         .map((environment) => environment.environmentId),
     );
+    if (filteredScope === null) {
+      const organizationId = listFilters?.projectKey?.startsWith("organization-scope:")
+        ? listFilters.projectKey.slice("organization-scope:".length)
+        : DEFAULT_ORGANIZATION_ID;
+      const configs = appAtomRegistry.get(environmentServerConfigsAtom);
+      const environmentId =
+        organizationId === DEFAULT_ORGANIZATION_ID
+          ? (listEnvironmentId ?? connectedEnvironmentIds.values().next().value)
+          : Array.from(configs).find(
+              ([id, config]) =>
+                connectedEnvironmentIds.has(id) &&
+                Object.hasOwn(config.settings.projectOrganizations ?? {}, organizationId),
+            )?.[0];
+      if (environmentId !== undefined || organizationId === DEFAULT_ORGANIZATION_ID) {
+        navigation.dispatch(
+          CommonActions.navigate("AddProjectNew", { environmentId, organizationId }),
+        );
+      }
+      return;
+    }
+    const filteredProject = newTaskFilteredProject(
+      filteredScope,
+      listEnvironmentId,
+      connectedEnvironmentIds,
+      saved?.lastThreadProject,
+    );
     const destination = newTaskDestination({
       projects,
       requestId: uuidv4(),
-      useLastProject: saved?.useLastProjectForNewThreads,
-      currentProject: environmentId && projectId ? { environmentId, projectId } : undefined,
-      filteredProject: filteredScope
-        ? newTaskFilteredProject(
-            filteredScope,
-            listEnvironmentId,
-            connectedEnvironmentIds,
-            saved?.lastThreadProject,
-          )
-        : undefined,
-      lastProject: saved?.lastThreadProject,
+      useLastProject: true,
+      filteredProject,
+      currentProject: undefined,
+      lastProject: undefined,
     });
-    // Without a project the draft would only push the picker over itself a frame later; open it directly.
-    if (destination.draft.projectId === undefined) {
-      navigation.dispatch(CommonActions.navigate("NewTaskProject"));
-      return;
-    }
+    if (destination.draft.projectId === undefined) return;
     handleSelectThreadRoute(destination);
   };
 

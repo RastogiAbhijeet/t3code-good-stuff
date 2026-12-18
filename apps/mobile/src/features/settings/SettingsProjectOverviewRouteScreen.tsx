@@ -5,7 +5,7 @@ import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import * as Dialog from "../../components/ui/Dialog";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, DEFAULT_ORGANIZATION_ID } from "@t3tools/contracts";
 import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
@@ -22,7 +22,7 @@ import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { projectEnvironment } from "../../state/projects";
-import { useThreadShells } from "../../state/entities";
+import { useServerConfigs, useThreadShells } from "../../state/entities";
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
   clearComposerDraft,
@@ -37,6 +37,8 @@ import {
 } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsScreen } from "./components/SettingsScreen";
+import { OrganizationSettings } from "./components/OrganizationSettings";
+import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import { SettingsSection } from "./components/SettingsSection";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
@@ -124,6 +126,15 @@ export function SettingsProjectOverviewRouteScreen() {
             onProjectRemoved={finishProjectRemoval}
           />
         )}
+        {selectedProjectKey === null
+          ? selectedTargets.map((target) => (
+              <OrganizationSettings
+                key={target.environmentId}
+                environmentId={target.environmentId}
+                label={target.label}
+              />
+            ))
+          : null}
       </ScrollView>
     </SettingsScreen>
   );
@@ -160,6 +171,7 @@ function ProjectOverviewContent(props: {
     removableEnvironments.has(member.environmentId),
   );
   const deleteProject = useAtomCommand(projectEnvironment.delete, { reportFailure: false });
+  const serverConfigs = useServerConfigs();
   const updateProject = useAtomCommand(projectEnvironment.update, {
     label: "project name update",
     reportFailure: true,
@@ -406,6 +418,10 @@ function ProjectOverviewContent(props: {
           const environment = props.environments.find(
             (entry) => entry.environmentId === member.environmentId,
           );
+          const organizations =
+            serverConfigs.get(member.environmentId)?.settings.projectOrganizations ?? {};
+          const membership = member.organizationId ?? DEFAULT_ORGANIZATION_ID;
+          const defaultName = gt`Default organization`;
           return (
             <View
               key={`${member.environmentId}:${member.id}`}
@@ -428,6 +444,38 @@ function ProjectOverviewContent(props: {
               <Text className="text-sm leading-normal text-foreground-muted" selectable>
                 {member.workspaceRoot}
               </Text>
+              <View className="items-start">
+                <ListFilterMenu
+                  label={
+                    membership === DEFAULT_ORGANIZATION_ID
+                      ? defaultName
+                      : (organizations[membership]?.name ?? defaultName)
+                  }
+                  accessibilityLabel={gt`Organization`}
+                  actions={[
+                    {
+                      id: DEFAULT_ORGANIZATION_ID,
+                      title: defaultName,
+                      state: membership === DEFAULT_ORGANIZATION_ID ? "on" : "off",
+                    },
+                    ...Object.entries(organizations)
+                      .filter(([id]) => id !== DEFAULT_ORGANIZATION_ID)
+                      .map(([id, organization]) => ({
+                        id,
+                        title: organization.name,
+                        state: id === membership ? ("on" as const) : ("off" as const),
+                      })),
+                  ]}
+                  onSelect={(organizationId) => {
+                    if (!readEnvironmentScope(member.environmentId, AuthOrchestrationOperateScope))
+                      return;
+                    void updateProject({
+                      environmentId: member.environmentId,
+                      input: { projectId: member.id, organizationId },
+                    });
+                  }}
+                />
+              </View>
               {props.members.length > 1 || props.hasOtherMembers ? (
                 <RemoveCheckoutAction
                   member={member}

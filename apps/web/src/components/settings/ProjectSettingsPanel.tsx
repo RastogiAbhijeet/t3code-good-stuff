@@ -2,7 +2,11 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useComposerMenuState } from "../chat/useComposerMenuState";
 import { m as resolveMessage } from "../../i18n/messages";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  DEFAULT_ORGANIZATION_ID,
+  OrganizationId,
+} from "@t3tools/contracts";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { mapAtomCommandResult, settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -36,6 +40,7 @@ import {
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import { useThreadShells, waitForProjectRemoval } from "../../state/entities";
 import { refreshProjectFaviconUrl } from "../../state/assets";
+import * as Schema from "effect/Schema";
 import { projectEnvironment } from "../../state/projects";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Alert, AlertDescription } from "../ui/alert";
@@ -69,6 +74,8 @@ import { readUnloadedThreadCount } from "../../state/olderSettledShelf";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { TooltipPath } from "../ui/tooltip";
+
+const isOrganizationId = Schema.is(OrganizationId);
 
 const ProjectIconPickerDialog = lazy(() =>
   import("./ProjectIconPickerDialog").then((module) => ({
@@ -453,6 +460,43 @@ function ProjectDetail({
       <div className="min-w-0 flex-1 @min-[32rem]/settings-row:w-72 @min-[32rem]/settings-row:flex-none">
         <CheckoutGroupingSelect member={member} />
       </div>
+      <Select
+        value={member.organizationId ?? DEFAULT_ORGANIZATION_ID}
+        onValueChange={(value) => {
+          if (isOrganizationId(value)) {
+            void updateProjectGroup(
+              [member],
+              { organizationId: value },
+              gt`Could not change organization`,
+            );
+          }
+        }}
+        disabled={!editableIds.has(member.environmentId)}
+      >
+        <SelectTrigger aria-label={gt`Organization`}>
+          <SelectValue>
+            {(value) =>
+              value === DEFAULT_ORGANIZATION_ID
+                ? gt`Default organization`
+                : environmentById.get(member.environmentId)?.serverConfig?.settings
+                    .projectOrganizations?.[String(value)]?.name
+            }
+          </SelectValue>
+        </SelectTrigger>
+        <SelectPopup>
+          <SelectItem value={DEFAULT_ORGANIZATION_ID}>{gt`Default organization`}</SelectItem>
+          {Object.entries(
+            environmentById.get(member.environmentId)?.serverConfig?.settings
+              .projectOrganizations ?? {},
+          )
+            .filter(([id]) => id !== DEFAULT_ORGANIZATION_ID)
+            .map(([id, organization]) => (
+              <SelectItem key={id} value={id}>
+                {organization.name}
+              </SelectItem>
+            ))}
+        </SelectPopup>
+      </Select>
       {hasMultipleCheckouts ? (
         <Button
           size="sm"

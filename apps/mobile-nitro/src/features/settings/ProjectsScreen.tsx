@@ -1,3 +1,6 @@
+import { DEFAULT_ORGANIZATION_ID, type EnvironmentId } from "@t3tools/contracts";
+import { randomUUID } from "../../platform/native.ts";
+import { serverEnvironment } from "../../state/server.ts";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -46,6 +49,7 @@ export function ProjectsScreen() {
   const navigation = useNavigation<Navigation>();
   const m = useMessages();
   const groups = useAtomValue(projectGroupsAtom);
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const open = pickableProjectGroups(groups);
   const archived = groups.filter((group) => group.archived);
   const row = (group: ProjectGroup<EnvironmentProject>) => (
@@ -84,7 +88,115 @@ export function ProjectsScreen() {
           {archived.map(row)}
         </GroupedSection>
       ) : null}
+      {Array.from(presentations, ([environmentId, presentation]) =>
+        presentation.connection.phase !== "connected" ? null : (
+          <OrganizationSettings
+            key={environmentId}
+            environmentId={environmentId}
+            label={presentation.entry.target.label}
+          />
+        ),
+      )}
     </SettingsPage>
+  );
+}
+
+function OrganizationSettings(props: { environmentId: EnvironmentId; label: string }) {
+  const m = useMessages();
+  const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
+  const organizations = config?.settings.projectOrganizations ?? {};
+  const [selected, setSelected] = useState<string | null>(null);
+  const defaultName = m(msg("Default organization"));
+  return (
+    <GroupedSection title={m(msg`Organizations on ${{ environment: props.label }}`)}>
+      <GroupedRow
+        icon="plus"
+        title={m(msg("Add organization"))}
+        onPress={() => setSelected(null)}
+      />
+      <GroupedRow
+        icon="folder"
+        title={defaultName}
+        onPress={() => setSelected(DEFAULT_ORGANIZATION_ID)}
+      />
+      {Object.entries(organizations)
+        .filter(([id]) => id !== DEFAULT_ORGANIZATION_ID)
+        .map(([id, organization]) => (
+          <GroupedRow
+            key={id}
+            icon="folder"
+            title={organization.name}
+            onPress={() => setSelected(id)}
+          />
+        ))}
+      <OrganizationForm
+        key={selected ?? ""}
+        environmentId={props.environmentId}
+        id={selected}
+        name={
+          selected === DEFAULT_ORGANIZATION_ID
+            ? defaultName
+            : (organizations[selected ?? ""]?.name ?? "")
+        }
+        folder={organizations[selected ?? ""]?.projectsFolder ?? ""}
+        onSave={setSelected}
+      />
+    </GroupedSection>
+  );
+}
+
+function OrganizationForm(props: {
+  environmentId: EnvironmentId;
+  id: string | null;
+  name: string;
+  folder: string;
+  onSave: (id: string) => void;
+}) {
+  const m = useMessages();
+  const [name, setName] = useState(props.name);
+  const [folder, setFolder] = useState(props.folder);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <>
+      {props.id === DEFAULT_ORGANIZATION_ID ? null : (
+        <FieldRow
+          placeholder={m(msg("Organization name"))}
+          defaultValue={props.name}
+          onChange={setName}
+        />
+      )}
+      <FieldRow
+        placeholder={m(msg("Default projects folder on this machine (optional)"))}
+        defaultValue={props.folder}
+        onChange={setFolder}
+      />
+      <ActionRow
+        icon="checkmark"
+        title={m(msg("Save organization"))}
+        busy={saving}
+        disabled={!name.trim()}
+        onPress={async () => {
+          if (saving || !name.trim()) return;
+          setSaving(true);
+          const id = props.id ?? randomUUID();
+          const result = await runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
+            environmentId: props.environmentId,
+            input: {
+              patch: {
+                projectOrganizations: {
+                  [id]: { name: name.trim(), projectsFolder: folder.trim() || null },
+                },
+              },
+            },
+          });
+          setSaving(false);
+          setError(failureText(result));
+          if (result._tag === "Success") props.onSave(id);
+        }}
+      />
+      {error === null ? null : <Note tone="danger">{error}</Note>}
+    </>
   );
 }
 
@@ -230,6 +342,40 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
             title={labelOf(member) ?? m(msg("Environment"))}
             lines={[member.workspaceRoot]}
           />,
+          ...Object.entries({
+            ...presentations.get(member.environmentId)?.serverConfig?.settings.projectOrganizations,
+            [DEFAULT_ORGANIZATION_ID]: { name: m(msg("Default organization")) },
+          }).map(([organizationId, organization]) => (
+            <GroupedRow
+              key={`${member.environmentId}:${member.id}:${organizationId}`}
+              title={organization.name}
+              subtitle={
+                organizationId === (member.organizationId ?? DEFAULT_ORGANIZATION_ID)
+                  ? m(msg("Current organization"))
+                  : m(msg("Move to organization"))
+              }
+              icon={
+                organizationId === (member.organizationId ?? DEFAULT_ORGANIZATION_ID)
+                  ? "checkmark"
+                  : "folder"
+              }
+              onPress={
+                pending ||
+                !connected(member) ||
+                organizationId === (member.organizationId ?? DEFAULT_ORGANIZATION_ID)
+                  ? undefined
+                  : () =>
+                      void runAll([member], (checkout) =>
+                        runAtomCommand(appAtomRegistry, projectEnvironment.update, {
+                          environmentId: checkout.environmentId,
+                          input: { projectId: checkout.id, organizationId },
+                        }),
+                      ).then((updated) => {
+                        if (updated) navigation.goBack();
+                      })
+              }
+            />
+          )),
           ...(members.length > 1
             ? [
                 <ConfirmRow

@@ -1,3 +1,4 @@
+import { DEFAULT_ORGANIZATION_ID } from "@t3tools/contracts";
 import { errorDisplayMessage, type MarkedText } from "@t3tools/client-runtime/errors";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -1228,7 +1229,10 @@ function FolderBrowser(props: {
   );
 }
 
-export function AddProjectNewScreen(props: { readonly environmentId?: string | string[] }) {
+export function AddProjectNewScreen(props: {
+  readonly environmentId?: string | string[];
+  readonly organizationId?: string;
+}) {
   const openNewTaskDraft = useOpenNewTaskDraft();
   const navigation = useNavigation();
   const environmentOptions = useEnvironmentOptions().filter(
@@ -1238,6 +1242,15 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
     () => stringParam(props.environmentId) as EnvironmentId | null,
   );
   const environment = resolveAddProjectEnvironment(environmentOptions, selectedEnvironmentId);
+  const [folderOverride, setFolderOverride] = useState("");
+  const configs = useServerConfigs();
+  const organizationId = props.organizationId ?? DEFAULT_ORGANIZATION_ID;
+  const defaultFolder =
+    environment === null
+      ? null
+      : (configs.get(environment.environmentId)?.settings.projectOrganizations?.[organizationId]
+          ?.projectsFolder ?? environment.newProjectsRoot);
+  const projectsFolder = folderOverride.trim() || defaultFolder;
   const createNew = useAtomCommand(projectEnvironment.createNew, { reportFailure: false });
   const checkPublishedAppAccess = useAtomCommand(sourceControlEnvironment.checkAppAccess, {
     reportFailure: false,
@@ -1267,12 +1280,11 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
   const trimmedName = name.trim();
   const gt = useGT();
   const pathPreview =
-    environment?.newProjectsRoot != null
-      ? getNewProjectPathPreview(environment.newProjectsRoot, trimmedName)
-      : null;
+    projectsFolder === null ? null : getNewProjectPathPreview(projectsFolder, trimmedName);
 
   const showMachines =
-    environmentOptions.length > 1 || (environment === null && environmentOptions.length > 0);
+    props.organizationId === undefined &&
+    (environmentOptions.length > 1 || (environment === null && environmentOptions.length > 0));
   const machineRows = showMachines ? (
     <ListSection>
       {environmentOptions.map((option, index) => {
@@ -1318,7 +1330,11 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
     setIsSubmitting(true);
     const result = await createNew({
       environmentId: environment.environmentId,
-      input: { name: trimmedName },
+      input: {
+        name: trimmedName,
+        organizationId,
+        ...(folderOverride.trim() ? { projectsFolder: folderOverride.trim() } : {}),
+      },
     });
     if (AsyncResult.isFailure(result)) {
       submittingRef.current = false;
@@ -1398,6 +1414,15 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
             returnKeyType="done"
             onSubmitEditing={() => void submit()}
           />
+          <TextInput
+            className="h-12 min-h-12 rounded-[24px] px-4 py-0 text-base leading-snug"
+            accessibilityLabel={gt`Project location (optional)`}
+            placeholder={defaultFolder ?? gt`Project location (optional)`}
+            value={folderOverride}
+            onChangeText={setFolderOverride}
+            autoCorrect={false}
+            autoCapitalize="none"
+          />
           {pathPreview !== null ? (
             <Text className="px-1 text-sm leading-snug text-foreground-muted" numberOfLines={2}>
               {trimmedName.length > 0
@@ -1405,8 +1430,8 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
                   ? gt`Creates ${{ path: pathPreview }} on ${{ environment: environment.label }}`
                   : gt`Creates ${{ path: pathPreview }}`
                 : showMachines
-                  ? gt`Goes in ${{ path: environment.newProjectsRoot }} on ${{ environment: environment.label }}`
-                  : gt`Goes in ${{ path: environment.newProjectsRoot }}`}
+                  ? gt`Goes in ${{ path: projectsFolder ?? pathPreview }} on ${{ environment: environment.label }}`
+                  : gt`Goes in ${{ path: projectsFolder ?? pathPreview }}`}
             </Text>
           ) : null}
           {machineRows}

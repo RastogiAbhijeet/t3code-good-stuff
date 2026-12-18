@@ -1,5 +1,6 @@
 import { scopedProjectKey, scopeProjectRef } from "../environment/scoped.ts";
 import {
+  DEFAULT_ORGANIZATION_ID,
   repositoryGroupingDisplayNameOf,
   repositoryGroupingKeyOf,
   type EnvironmentId,
@@ -182,7 +183,7 @@ function deriveRepositoryScopedKey(
     : `${canonicalKey}::${relativeProjectPath}`;
 }
 
-function deriveLogicalProjectKey(
+function deriveUnscopedLogicalProjectKey(
   project: Pick<
     EnvironmentProject,
     "environmentId" | "id" | "workspaceRoot" | "repositoryIdentity" | "isScratch"
@@ -205,10 +206,27 @@ function deriveLogicalProjectKey(
   );
 }
 
+function organizationProjectKey(
+  project: Pick<EnvironmentProject, "organizationId">,
+  key: string,
+): string {
+  return project.organizationId === undefined || project.organizationId === DEFAULT_ORGANIZATION_ID
+    ? key
+    : `organization:${project.organizationId}/${key}`;
+}
+
+function deriveLogicalProjectKey(
+  project: Parameters<typeof deriveUnscopedLogicalProjectKey>[0] &
+    Pick<EnvironmentProject, "organizationId">,
+  options: Parameters<typeof deriveUnscopedLogicalProjectKey>[1],
+): string {
+  return organizationProjectKey(project, deriveUnscopedLogicalProjectKey(project, options));
+}
+
 export function deriveLogicalProjectKeyFromSettings(
   project: Pick<
     EnvironmentProject,
-    "environmentId" | "id" | "workspaceRoot" | "repositoryIdentity" | "isScratch"
+    "environmentId" | "id" | "workspaceRoot" | "repositoryIdentity" | "isScratch" | "organizationId"
   >,
   settings: ProjectGroupingSettings,
   options?: { readonly groupScratchProjects?: boolean },
@@ -308,7 +326,8 @@ export function deriveProjectGroupLabel(input: {
     Pick<EnvironmentProject, "title" | "hasCustomTitle" | "repositoryIdentity" | "workspaceRoot">
   >;
 }): string {
-  const renamedTitle = singleGroupRenameTitle(input.groupKey, input.members);
+  const groupKey = input.groupKey.replace(/^organization:[^/]+\//, "");
+  const renamedTitle = singleGroupRenameTitle(groupKey, input.members);
   if (renamedTitle !== null) {
     return renamedTitle;
   }
@@ -341,10 +360,7 @@ export function deriveProjectGroupLabel(input: {
   // A whole-repository group is named for the repository, not one member's folder:
   // clones can disagree on its casing. A subfolder group keeps its own title.
   const representativeIdentity = input.representative.repositoryIdentity;
-  if (
-    representativeIdentity &&
-    input.groupKey === repositoryGroupingKeyOf(representativeIdentity)
-  ) {
+  if (representativeIdentity && groupKey === repositoryGroupingKeyOf(representativeIdentity)) {
     return (
       repositoryGroupingDisplayNameOf(representativeIdentity) ??
       representativeIdentity.name ??
@@ -436,7 +452,7 @@ function resolvePhysicalProjects<TProject extends EnvironmentProject>(
 ): Map<string, ResolvedPhysicalProject<TProject>> {
   const projectsByPhysicalKey = new Map<string, TProject[]>();
   for (const project of projects) {
-    const physicalProjectKey = derivePhysicalProjectKey(project);
+    const physicalProjectKey = organizationProjectKey(project, derivePhysicalProjectKey(project));
     const existing = projectsByPhysicalKey.get(physicalProjectKey);
     if (existing) {
       existing.push(project);
@@ -455,7 +471,12 @@ function resolvePhysicalProjects<TProject extends EnvironmentProject>(
       groupingMode: resolveProjectGroupingMode(winner, settings),
       groupScratchProjects,
     });
-    resolved.set(physicalProjectKey, { physicalProjectKey, winner, identitySource, logicalKey });
+    resolved.set(physicalProjectKey, {
+      physicalProjectKey: derivePhysicalProjectKey(winner),
+      winner,
+      identitySource,
+      logicalKey,
+    });
   }
   return resolved;
 }
@@ -498,7 +519,7 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
   const projectRefsByLogicalKey = new Map<string, ScopedProjectRef[]>();
   const seenProjectRefs = new Set<string>();
   for (const project of input.projects) {
-    const physicalProjectKey = derivePhysicalProjectKey(project);
+    const physicalProjectKey = organizationProjectKey(project, derivePhysicalProjectKey(project));
     const logicalKey =
       resolvedPhysicalProjects.get(physicalProjectKey)?.logicalKey ??
       deriveLogicalProjectKeyFromSettings(project, input.settings, {

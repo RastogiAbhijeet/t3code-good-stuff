@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  DEFAULT_ORGANIZATION_ID,
   EnvironmentId,
   ProjectId,
   type ScopedThreadRef,
@@ -26,7 +27,12 @@ import { t3Platform } from "../platform/native.ts";
 import { selectForgeList } from "../features/forge/forgeList.tsx";
 import type { TabRoutes } from "../routes.ts";
 import { environmentCatalog, environmentPresentations } from "../state/environments.ts";
-import { beginNewChat } from "../state/newChat.ts";
+import {
+  buildHomeProjectScopes,
+  resolveHomeProjectFilterScope,
+} from "@t3tools/client-runtime/state/home-project-scopes";
+import { readPreferences } from "../state/preferences.ts";
+import { beginNewChat, selectNewChatProject } from "../state/newChat.ts";
 import { appAtomRegistry } from "../state/registry.ts";
 import { environmentProjects, environmentThreadShells } from "../state/threads.ts";
 import { setComposeTabHidden } from "../ui/uikit.ts";
@@ -233,6 +239,47 @@ export function toggleActiveInspector(): boolean {
 }
 
 /** Navigates to NewChat using the already-prepared `newChatDraftAtom`. */
+export function openScopedNewChat(): void {
+  const preferences = readPreferences();
+  const { environmentId, projectKey } = preferences.threadListFilters;
+  const projects = appAtomRegistry.get(environmentProjects.projectsAtom);
+  const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
+  const connected = Array.from(presentations).filter(
+    ([, presentation]) => presentation.connection.phase === "connected",
+  );
+  const scope = resolveHomeProjectFilterScope(
+    buildHomeProjectScopes(
+      { projects, environmentId, projectGroupingMode: preferences.projectGroupingMode },
+      m,
+    ),
+    projects,
+    { selectedProjectKey: projectKey, projectGroupingMode: preferences.projectGroupingMode },
+  );
+  const project = scope?.projects.find((project) =>
+    connected.some(([id]) => id === project.environmentId),
+  );
+  if (project) {
+    beginNewChat();
+    selectNewChatProject(project.environmentId, project.id);
+    openNewChatWithDraft();
+    return;
+  }
+  const organizationId = projectKey?.startsWith("organization-scope:")
+    ? projectKey.slice("organization-scope:".length)
+    : DEFAULT_ORGANIZATION_ID;
+  const target =
+    organizationId === DEFAULT_ORGANIZATION_ID
+      ? (connected.find(([id]) => id === environmentId) ?? connected[0])
+      : connected.find(([, presentation]) =>
+          Object.hasOwn(
+            presentation.serverConfig?.settings.projectOrganizations ?? {},
+            organizationId,
+          ),
+        );
+  if (target) openTabDetail("Chats", "AddProjectNew", { environmentId: target[0], organizationId });
+  else if (organizationId === DEFAULT_ORGANIZATION_ID) openTabDetail("Chats", "AddProjectNew");
+}
+
 export function openNewChatWithDraft(): void {
   if (container === null || !container.isReady()) return;
   const targetTab: keyof TabRoutes = hasTab("Chats") ? "Chats" : "SettingsTab";

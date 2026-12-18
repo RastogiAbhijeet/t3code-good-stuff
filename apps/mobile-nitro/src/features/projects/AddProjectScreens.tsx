@@ -1,3 +1,5 @@
+import { DEFAULT_ORGANIZATION_ID } from "@t3tools/contracts";
+import { serverEnvironment } from "../../state/server.ts";
 import { useAtomValue } from "@effect/atom-react";
 import {
   addProjectRemoteSourceLabel,
@@ -85,6 +87,7 @@ import {
   suggestAppAccessForRemote,
 } from "./addProject.ts";
 
+const NULL_CONFIG = Atom.make(null);
 const NO_RESULT = Atom.make(AsyncResult.initial<never>()).pipe(
   Atom.withLabel("nitro:add-project:none"),
 );
@@ -906,6 +909,18 @@ export function AddProjectNewScreen() {
     sortAddProjectEnvironmentsByLabel(environments),
     chosen,
   );
+  const config = useAtomValue(
+    environment === null
+      ? NULL_CONFIG
+      : serverEnvironment.configValueAtom(environment.environmentId),
+  );
+  const [folderOverride, setFolderOverride] = useState("");
+  const organizationId = params?.organizationId ?? DEFAULT_ORGANIZATION_ID;
+  const defaultFolder = config
+    ? (config.settings.projectOrganizations?.[organizationId]?.projectsFolder ??
+      environment?.newProjectsRoot)
+    : environment?.newProjectsRoot;
+  const projectsFolder = folderOverride.trim() || defaultFolder;
   const discovery = useAtomValue(
     environment === null
       ? NO_RESULT
@@ -923,10 +938,10 @@ export function AddProjectNewScreen() {
   const [error, setError] = useState<string | null>(null);
   const trimmed = name.trim();
   const pathPreview =
-    environment?.newProjectsRoot != null
-      ? getNewProjectPathPreview(environment.newProjectsRoot, trimmed)
-      : null;
-  const showMachines = environments.length > 1 || (environment === null && environments.length > 0);
+    projectsFolder == null ? null : getNewProjectPathPreview(projectsFolder, trimmed);
+  const showMachines =
+    params?.organizationId === undefined &&
+    (environments.length > 1 || (environment === null && environments.length > 0));
   // State lags a render behind, so a double tap could start a second create.
   const submittingRef = useRef(false);
 
@@ -939,7 +954,14 @@ export function AddProjectNewScreen() {
     const result = await runAtomCommand(
       appAtomRegistry,
       projectEnvironment.createNew,
-      { environmentId: environment.environmentId, input: { name: trimmed } },
+      {
+        environmentId: environment.environmentId,
+        input: {
+          name: trimmed,
+          organizationId,
+          ...(folderOverride.trim() ? { projectsFolder: folderOverride.trim() } : {}),
+        },
+      },
       { reportFailure: false },
     );
     if (result._tag === "Failure") {
@@ -1012,6 +1034,11 @@ export function AddProjectNewScreen() {
         <>
           <View key="name" layout={{ gap: 8 }}>
             <Field placeholder={m(msg("Project name"))} defaultValue="" onChange={setName} />
+            <Field
+              placeholder={defaultFolder ?? m(msg("Project location (optional)"))}
+              defaultValue=""
+              onChange={setFolderOverride}
+            />
             {pathPreview === null ? null : (
               <Text
                 fontSize={13}
@@ -1027,9 +1054,9 @@ export function AddProjectNewScreen() {
                     : m(msg`Creates ${{ path: pathPreview }}`)
                   : showMachines
                     ? m(
-                        msg`Goes in ${{ path: environment.newProjectsRoot }} on ${{ environment: environment.label }}`,
+                        msg`Goes in ${{ path: projectsFolder ?? pathPreview }} on ${{ environment: environment.label }}`,
                       )
-                    : m(msg`Goes in ${{ path: environment.newProjectsRoot }}`)}
+                    : m(msg`Goes in ${{ path: projectsFolder ?? pathPreview }}`)}
               </Text>
             )}
           </View>

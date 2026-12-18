@@ -4,7 +4,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ProjectId, type ProjectTrackedFolder } from "@t3tools/contracts";
+import { DEFAULT_ORGANIZATION_ID, ProjectId, type ProjectTrackedFolder } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -33,6 +33,7 @@ const layerFor = (project?: {
             : Effect.succeedSome({
                 projectId,
                 title: "Project",
+                organizationId: DEFAULT_ORGANIZATION_ID,
                 hasCustomTitle: false,
                 defaultModelSelection: null,
                 defaultThreadEnvMode: null,

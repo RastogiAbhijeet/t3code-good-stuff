@@ -3,6 +3,7 @@ import {
   type EventId,
   MAX_SCRIPT_ID_LENGTH,
   type ModelSelection,
+  type OrganizationId,
   type ProjectIconOverride,
   ProjectId,
   type ProjectScript,
@@ -22,6 +23,7 @@ export interface ProjectCreateCommand {
   readonly type: "project.create";
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
+  readonly organizationId?: OrganizationId;
   readonly title: string;
   readonly workspaceRoot: string;
   readonly defaultModelSelection?: ModelSelection | null;
@@ -33,6 +35,7 @@ export interface ProjectMetaUpdateCommand {
   readonly type: "project.meta.update";
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
+  readonly organizationId?: OrganizationId;
   readonly title?: string;
   readonly workspaceRoot?: string;
   readonly defaultModelSelection?: ModelSelection | null;
@@ -178,6 +181,9 @@ export function planProjectCommand(input: {
         type: "project.created",
         payload: {
           projectId: command.projectId,
+          ...(command.organizationId === undefined
+            ? {}
+            : { organizationId: command.organizationId }),
           title: command.title,
           workspaceRoot: command.workspaceRoot,
           defaultModelSelection: command.defaultModelSelection ?? null,
@@ -219,6 +225,9 @@ export function planProjectCommand(input: {
         type: "project.meta-updated",
         payload: {
           projectId: command.projectId,
+          ...(command.organizationId === undefined
+            ? {}
+            : { organizationId: command.organizationId }),
           ...(command.title === undefined ? {} : { title: command.title }),
           ...(command.workspaceRoot === undefined ? {} : { workspaceRoot: command.workspaceRoot }),
           ...(command.defaultModelSelection === undefined

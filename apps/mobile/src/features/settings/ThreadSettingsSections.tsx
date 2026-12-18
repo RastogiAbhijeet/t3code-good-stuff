@@ -57,7 +57,7 @@ export function SettingsLabsRouteScreen() {
           <SettingsSection title={gt`Sidebar`}>
             <SettingsSwitchRow
               icon="folder"
-              label={gt`Boring sidebar (group by project)`}
+              label={gt`Boring sidebar`}
               value={boringSidebarEnabled}
               onValueChange={(value) => {
                 void savePreferences({ boringSidebarEnabled: value });
@@ -65,7 +65,7 @@ export function SettingsLabsRouteScreen() {
             />
           </SettingsSection>
           <Text className="px-2 text-sm text-foreground-muted">
-            {gt`Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.`}
+            {gt`Keep working threads in their project folders.`}
           </Text>
         </View>
         <MachineBetaSection

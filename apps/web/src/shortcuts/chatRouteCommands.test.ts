@@ -33,13 +33,12 @@ function project(id: string): Project {
 
 describe("new thread commands", () => {
   it.each([
-    { mode: "normal", count: 2, command: "chat.new", picker: true },
-    { mode: "boring", count: 1, command: "chat.new", picker: false },
-    { mode: "boring", count: 2, command: "chat.newLocal", picker: false },
-  ] as const)("$mode sidebar, $count projects, $command: picker=$picker", (scenario) => {
+    { count: 2, command: "chat.new", createsProject: true },
+    { count: 1, command: "chat.new", createsProject: true },
+    { count: 2, command: "chat.newLocal", createsProject: false },
+  ] as const)("$command with $count projects: creates project=$createsProject", (scenario) => {
     using _settings = vi.spyOn(settings, "getClientSettings").mockReturnValue({
       ...DEFAULT_CLIENT_SETTINGS,
-      boringSidebarEnabled: scenario.mode === "boring",
     });
     using _projects = vi
       .spyOn(entities, "readProjects")
@@ -54,6 +53,7 @@ describe("new thread commands", () => {
     const router = { state: { matches: [] } } as unknown as AnyRouter;
     using stack = new DisposableStack();
     stack.defer(installChatRouteCommands(router));
+    stack.defer(() => useUiStateStore.setState({ newOrganizationProjectRequested: false }));
     const commands = register.mock.calls[0]![0];
     const event = {
       preventDefault: vi.fn(),
@@ -63,15 +63,16 @@ describe("new thread commands", () => {
     storedProject.mockReturnValue("local:idle");
     commands[scenario.command]!(event);
 
-    if (scenario.picker) {
-      expect(openPicker).toHaveBeenCalledWith({ open: "new-thread-in" });
+    expect(openPicker).not.toHaveBeenCalled();
+    if (scenario.createsProject) {
+      expect(useUiStateStore.getState().newOrganizationProjectRequested).toBe(true);
       expect(startLocal).not.toHaveBeenCalled();
     } else {
       expect(openPicker).not.toHaveBeenCalled();
       expect(startLocal).toHaveBeenCalledOnce();
       expect(startLocal.mock.calls[0]![0].defaultProjectRef).toEqual({
         environmentId: "local",
-        projectId: scenario.count === 1 ? "active" : "idle",
+        projectId: "idle",
       });
     }
   });

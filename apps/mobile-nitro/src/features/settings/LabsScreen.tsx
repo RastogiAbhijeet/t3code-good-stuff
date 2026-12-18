@@ -89,14 +89,10 @@ export function LabsScreen() {
       <GroupedSection
         key="sidebar"
         title={m(msg("Sidebar"))}
-        footer={m(
-          msg(
-            "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
-          ),
-        )}
+        footer={m(msg("Keep working threads in their project folders."))}
       >
         <ToggleRow
-          title={m(msg("Boring sidebar (group by project)"))}
+          title={m(msg("Boring sidebar"))}
           value={boringSidebarEnabled}
           onChange={(value) => void savePreferences({ boringSidebarEnabled: value })}
         />

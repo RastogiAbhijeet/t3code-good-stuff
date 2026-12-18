@@ -535,6 +535,8 @@ const ThreadListV2ProjectFolderHeader = memo(function ThreadListV2ProjectFolderH
   readonly dot: ProjectFolderDot | null;
   readonly disabled?: boolean;
   readonly pane?: "screen" | "sidebar";
+  readonly onSelect?: ((folderKey: string) => void) | undefined;
+  readonly selected?: boolean | undefined;
   readonly onToggle: (folderKey: string) => void;
   readonly targetProject?: EnvironmentProject | undefined;
   readonly onNewThreadInProject?: ((project: EnvironmentProject) => void) | undefined;
@@ -560,10 +562,13 @@ const ThreadListV2ProjectFolderHeader = memo(function ThreadListV2ProjectFolderH
       <Pressable
         accessibilityLabel={folderLabel}
         accessibilityRole="button"
-        accessibilityState={{ disabled: props.disabled, expanded: !props.collapsed }}
+        accessibilityState={{
+          disabled: props.disabled,
+          ...(props.onSelect ? { selected: props.selected } : { expanded: !props.collapsed }),
+        }}
         className="min-h-10 flex-1 flex-row items-center gap-2 pr-2"
         disabled={props.disabled}
-        onPress={() => props.onToggle(scope.key)}
+        onPress={() => (props.onSelect ?? props.onToggle)(scope.key)}
         style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
       >
         <ProjectFavicon
@@ -605,8 +610,15 @@ const ThreadListV2ProjectFolderHeader = memo(function ThreadListV2ProjectFolderH
         </Pressable>
       ) : null}
       <Pressable
-        accessibilityElementsHidden
-        importantForAccessibility="no"
+        accessibilityElementsHidden={props.onSelect === undefined}
+        importantForAccessibility={props.onSelect === undefined ? "no" : "yes"}
+        accessibilityRole="button"
+        accessibilityLabel={
+          props.collapsed
+            ? gt`Expand ${{ name: scope.title }}`
+            : gt`Collapse ${{ name: scope.title }}`
+        }
+        accessibilityState={{ expanded: !props.collapsed }}
         className="h-10 w-7 items-center justify-center"
         disabled={props.disabled}
         onPress={() => props.onToggle(scope.key)}
@@ -676,6 +688,8 @@ export function renderThreadListV2ProjectFolderRow(input: {
   readonly onNewThreadInProject: (project: EnvironmentProject) => void;
   readonly onToggle: (folderKey: string) => void;
   readonly onToggleShowAll: (folderKey: string) => void;
+  readonly onSelect?: (folderKey: string) => void;
+  readonly selectedKey?: string | null;
   readonly pane: "screen" | "sidebar";
 }) {
   if (input.item.type === "v2-project-folder-more") {
@@ -699,6 +713,8 @@ export function renderThreadListV2ProjectFolderRow(input: {
       dot={input.item.dot}
       disabled={input.item.disabled}
       onToggle={input.onToggle}
+      onSelect={input.onSelect}
+      selected={input.selectedKey === scope.key}
       targetProject={targetProject}
       onNewThreadInProject={input.onNewThreadInProject}
       pane={input.pane}

@@ -1,5 +1,5 @@
 import { Debouncer } from "@tanstack/react-pacer";
-import { PullRequestMergeMethod } from "@t3tools/contracts";
+import { PullRequestMergeMethod, type OrganizationId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { normalizeProjectPathForComparison } from "@t3tools/client-runtime/state/projects";
@@ -28,6 +28,7 @@ export interface PersistedUiState {
   defaultAdvertisedEndpointKey?: string | null;
   sidebarProjectScopeKey?: string | null;
   sidebarProjectScopeKeys?: string[];
+  hiddenSidebarOrganizationIds?: string[];
   pullRequestMergeMethod?: string;
 }
 
@@ -35,6 +36,7 @@ export interface UiProjectState {
   projectExpandedById: Record<string, boolean>;
   projectOrder: string[];
   sidebarProjectScopeKeys: string[];
+  hiddenSidebarOrganizationIds: string[];
 }
 
 export interface UiThreadState {
@@ -56,6 +58,7 @@ const initialState: UiState = {
   projectExpandedById: {},
   projectOrder: [],
   sidebarProjectScopeKeys: [],
+  hiddenSidebarOrganizationIds: [],
   threadLastVisitedAtById: {},
   defaultAdvertisedEndpointKey: null,
   pullRequestMergeMethod: "merge",
@@ -139,6 +142,7 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
   return {
     projectExpandedById,
     projectOrder,
+    hiddenSidebarOrganizationIds: sanitizeStringArray(parsed.hiddenSidebarOrganizationIds),
     threadLastVisitedAtById: sanitizeTimestampRecord(parsed.threadLastVisitedAtById),
     defaultAdvertisedEndpointKey: sanitizeOptionalKey(parsed.defaultAdvertisedEndpointKey),
     sidebarProjectScopeKeys: sanitizeStringArray(
@@ -182,6 +186,7 @@ export function persistState(state: UiState): void {
       JSON.stringify({
         projectExpandedById: state.projectExpandedById,
         projectOrder: state.projectOrder,
+        hiddenSidebarOrganizationIds: state.hiddenSidebarOrganizationIds,
         threadLastVisitedAtById: state.threadLastVisitedAtById,
         defaultAdvertisedEndpointKey: state.defaultAdvertisedEndpointKey,
         sidebarProjectScopeKeys: state.sidebarProjectScopeKeys,
@@ -361,6 +366,11 @@ export function reorderProjects(
 }
 
 interface UiStateStore extends UiState {
+  sidebarOrganizationScope: OrganizationId | null;
+  newOrganizationProjectRequested: boolean;
+  setSidebarOrganizationHidden: (id: OrganizationId, hidden: boolean) => void;
+  setSidebarOrganizationScope: (id: OrganizationId | null) => void;
+  setNewOrganizationProjectRequested: (requested: boolean) => void;
   markThreadVisited: (threadId: string, visitedAt: string) => void;
   markThreadUnread: (threadId: string, latestTurnCompletedAt: string | null | undefined) => void;
   setDefaultAdvertisedEndpointKey: (key: string | null) => void;
@@ -376,6 +386,17 @@ interface UiStateStore extends UiState {
 
 export const useUiStateStore = create<UiStateStore>((set) => ({
   ...readPersistedState(),
+  sidebarOrganizationScope: null,
+  setSidebarOrganizationHidden: (id, hidden) =>
+    set((state) => ({
+      hiddenSidebarOrganizationIds: hidden
+        ? [...new Set([...state.hiddenSidebarOrganizationIds, id])]
+        : state.hiddenSidebarOrganizationIds.filter((value) => value !== id),
+    })),
+  newOrganizationProjectRequested: false,
+  setSidebarOrganizationScope: (id) => set({ sidebarOrganizationScope: id }),
+  setNewOrganizationProjectRequested: (requested) =>
+    set({ newOrganizationProjectRequested: requested }),
   markThreadVisited: (threadId, visitedAt) =>
     set((state) => markThreadVisited(state, threadId, visitedAt)),
   markThreadUnread: (threadId, latestTurnCompletedAt) =>

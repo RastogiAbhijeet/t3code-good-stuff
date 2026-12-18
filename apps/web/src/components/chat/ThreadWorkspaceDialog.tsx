@@ -2,7 +2,12 @@ import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { ProjectId, ScopedThreadRef } from "@t3tools/contracts";
+import {
+  DEFAULT_ORGANIZATION_ID,
+  type OrganizationId,
+  type ProjectId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { foldSearchText } from "@t3tools/shared/path";
 import { T, useGT } from "gt-react";
 import { FolderXIcon, SearchIcon } from "lucide-react";
@@ -10,7 +15,7 @@ import { useRef, useState } from "react";
 import { textDirection } from "~/textDirection";
 
 import { m } from "../../i18n/messages";
-import { useProject, useProjects, useThreadShell } from "../../state/entities";
+import { useProject, useProjects, useServerConfigs, useThreadShell } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import {
   closeThreadWorkspaceDialog,
@@ -111,6 +116,12 @@ function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceD
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState("");
   const query = foldSearchText(search.trim());
+  const organizations = useServerConfigs().get(thread.environmentId)?.settings
+    ?.projectOrganizations;
+  const organizationName = (id: OrganizationId) =>
+    id === DEFAULT_ORGANIZATION_ID
+      ? gt`Default organization`
+      : (organizations?.[id]?.name ?? gt`Organization`);
   const projects = useProjects().filter(
     (project) =>
       project.environmentId === thread.environmentId &&
@@ -119,7 +130,31 @@ function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceD
       (project.id !== shell?.projectId || shell.worktreePath !== null) &&
       (query === "" ||
         foldSearchText(project.title).includes(query) ||
-        foldSearchText(project.workspaceRoot).includes(query)),
+        foldSearchText(project.workspaceRoot).includes(query) ||
+        (organizations !== undefined &&
+          foldSearchText(
+            organizationName(project.organizationId ?? DEFAULT_ORGANIZATION_ID),
+          ).includes(query))),
+  );
+  // Default first, then organizations in the order they were added.
+  const organizationIds = [
+    DEFAULT_ORGANIZATION_ID,
+    ...Object.keys(organizations ?? {}).filter((id) => id !== DEFAULT_ORGANIZATION_ID),
+  ];
+  for (const project of projects) {
+    const id = project.organizationId ?? DEFAULT_ORGANIZATION_ID;
+    if (!organizationIds.includes(id)) organizationIds.push(id);
+  }
+  const organizationGroups = organizationIds
+    .map((id) => ({
+      id,
+      projects: projects.filter(
+        (project) => (project.organizationId ?? DEFAULT_ORGANIZATION_ID) === id,
+      ),
+    }))
+    .filter((group) => group.projects.length > 0);
+  const showOrganizations = Object.keys(organizations ?? {}).some(
+    (id) => id !== DEFAULT_ORGANIZATION_ID,
   );
   const move = useAtomCommand(projectEnvironment.moveThreadWorkspace, { reportFailure: false });
   const [selection, setSelection] = useState<ProjectId | "scratch" | null>(
@@ -240,25 +275,46 @@ function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceD
                 onValueChange={(value) => setSelection(value as ProjectId | "scratch")}
                 disabled={pending}
               >
-                {projects.map((project) => (
-                  <label
-                    key={project.id}
-                    className="flex cursor-pointer items-center gap-3 rounded-lg border border-border p-3"
-                  >
-                    <Radio value={project.id} />
-                    <span className="min-w-0">
-                      <span
-                        className="block text-sm font-medium"
-                        dir={textDirection(project.title)}
+                {organizationGroups.map((group) => {
+                  const rows = group.projects.map((project) => (
+                    <label
+                      key={project.id}
+                      className="flex cursor-pointer items-center gap-3 rounded-lg border border-border p-3"
+                    >
+                      <Radio value={project.id} />
+                      <span className="min-w-0">
+                        <span
+                          className="block text-sm font-medium"
+                          dir={textDirection(project.title)}
+                        >
+                          {project.title}
+                        </span>
+                        <span className="block break-all font-mono text-xs text-muted-foreground">
+                          {project.workspaceRoot}
+                        </span>
+                      </span>
+                    </label>
+                  ));
+                  if (!showOrganizations) return rows;
+                  const name = organizationName(group.id);
+                  return (
+                    <div
+                      key={group.id}
+                      role="group"
+                      aria-label={name}
+                      className="flex flex-col gap-2"
+                    >
+                      <div
+                        aria-hidden="true"
+                        className="truncate pt-1 text-xs font-medium text-muted-foreground"
+                        dir={textDirection(name)}
                       >
-                        {project.title}
-                      </span>
-                      <span className="block break-all font-mono text-xs text-muted-foreground">
-                        {project.workspaceRoot}
-                      </span>
-                    </span>
-                  </label>
-                ))}
+                        {name}
+                      </div>
+                      {rows}
+                    </div>
+                  );
+                })}
                 {showScratch ? (
                   <label className="flex cursor-pointer items-center gap-3 rounded-lg border border-border p-3">
                     <Radio value="scratch" />

@@ -1,8 +1,10 @@
+import type { OrganizationFolderListItem } from "@t3tools/client-runtime/state/home-project-scopes";
 import { useRef } from "react";
 import type { ThreadListV2ListItem } from "./threadListV2";
 import type { ThreadListV2ShelfSpacerItem } from "./thread-list-shelf-anchor";
 
 type ScrollAnchorItem =
+  | OrganizationFolderListItem
   | ThreadListV2ListItem
   | ThreadListV2ShelfSpacerItem
   | { readonly type: "v2-show-more"; readonly key: string };
@@ -26,6 +28,12 @@ export function isSimpleActiveInsertion<ItemT extends ScrollAnchorItem>(
     const old = prev[i];
     if (old?.key === item.key) {
       if (old.type !== item.type) return false;
+      if (
+        old.type === "organization-folder" &&
+        item.type === "organization-folder" &&
+        old.collapsed !== item.collapsed
+      )
+        return false;
       if (
         old.type === "v2-thread" &&
         item.type === "v2-thread" &&

@@ -128,6 +128,7 @@ export const THREAD_SHELL_WIRE_POLICY = {
 
 export const PROJECT_SHELL_WIRE_POLICY = {
   id: "keep",
+  organizationId: "keep",
   title: "keep",
   hasCustomTitle: "keep",
   workspaceRoot: "keep",

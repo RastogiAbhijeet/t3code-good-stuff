@@ -885,7 +885,7 @@ export function buildThreadListV2Items(input: {
     ? new Set(input.projectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`))
     : null;
   const projectFolders = input.projectFolders ?? null;
-  const workingShelfEnabled = input.workingShelfEnabled === true && projectFolders === null;
+  const workingShelfEnabled = input.workingShelfEnabled === true;
   sortSettledThreadsReusingLast ??= createMemoizedSettledThreadSorter<EnvironmentThreadShell>();
   const partition = partitionThreadList({
     threads: input.threads,
@@ -1007,9 +1007,20 @@ export function buildThreadListV2Items(input: {
   push(orderedPinned, { variant: "card", snoozed: false, pinned: true });
   let folders: ThreadListV2ProjectFolder[] | null = null;
   if (projectFolders !== null) {
+    push(
+      adjacentGroupMembers(
+        orderedActive.filter((thread) => thread.group != null),
+        true,
+      ),
+      {
+        variant: "card",
+        snoozed: false,
+        pinned: false,
+      },
+    );
     const built = buildProjectFolderSections({
       projectFolders,
-      activeThreads: orderedActive,
+      activeThreads: orderedActive.filter((thread) => thread.group == null),
       startIndex: items.length,
       selectedThreadKey,
     });

@@ -3,7 +3,12 @@ import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { m } from "../i18n/messages";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { attachSidebarTree } from "../lib/sidebarTree";
-import { type EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
+import {
+  DEFAULT_ORGANIZATION_ID,
+  type EnvironmentId,
+  type OrganizationId,
+  type ScopedProjectRef,
+} from "@t3tools/contracts";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import {
   dropThreadContext,
@@ -272,6 +277,12 @@ import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrom
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
+import { SidebarHiddenOrganizations } from "./sidebar/SidebarHiddenOrganizations";
+import { SidebarOrganizationHeader } from "./sidebar/SidebarOrganizationHeader";
+import {
+  SidebarOrganizationDialog,
+  type OrganizationDialogTarget,
+} from "./sidebar/SidebarOrganizationDialog";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
 import {
   composerDraftHasUserContent,
@@ -497,9 +508,9 @@ function useSidebarThreads(input: {
     keepEmptyFolders: keepEmpty,
   } = input;
   const shelfRouteThreadKey = routeRowThreadKey === departingThreadKey ? null : routeRowThreadKey;
-  // Folders already separate the work, so boring mode has no Working shelf.
-  const workingShelfEnabled =
-    useClientSettings((s) => s.sidebarWorkingShelfEnabled) && folderGroups === null;
+  const workingShelfEnabled = useClientSettings(
+    (s) => s.sidebarWorkingShelfEnabled && !s.boringSidebarEnabled,
+  );
   const inboxReturnsVersion = useSyncExternalStore(
     inboxReturns.subscribe,
     inboxReturns.getSnapshot,
@@ -585,7 +596,11 @@ function useSidebarThreads(input: {
   const projectFolders =
     folderGroups === null
       ? null
-      : groupSidebarThreadsByProject(folderGroups, activeThreads, keepEmpty).map((folder) => {
+      : groupSidebarThreadsByProject(
+          folderGroups,
+          activeThreads.filter((thread) => thread.group == null),
+          keepEmpty,
+        ).map((folder) => {
           const collapsed = !resolveProjectExpanded(
             projectExpandedById,
             sidebarFolderExpansionKeys(folder.group),
@@ -613,7 +628,10 @@ function useSidebarThreads(input: {
     ...pinnedThreads,
     ...(projectFolders === null
       ? activeThreads
-      : projectFolders.flatMap((folder) => folder.threads)),
+      : [
+          ...activeThreads.filter((thread) => thread.group != null),
+          ...projectFolders.flatMap((folder) => folder.threads),
+        ]),
     ...visibleWorkingThreads,
     ...visibleSnoozedThreads,
     ...renderedSettledThreads,
@@ -1051,7 +1069,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       );
     },
   });
+  const hiddenOrganizationIds = useUiStateStore((store) => store.hiddenSidebarOrganizationIds);
+  const setOrganizationHidden = useUiStateStore((store) => store.setSidebarOrganizationHidden);
+  const organizationScope = useUiStateStore((store) => store.sidebarOrganizationScope);
+  const setOrganizationScope = useUiStateStore((store) => store.setSidebarOrganizationScope);
+  const newOrganizationProjectRequested = useUiStateStore(
+    (store) => store.newOrganizationProjectRequested,
+  );
+  const setNewOrganizationProjectRequested = useUiStateStore(
+    (store) => store.setNewOrganizationProjectRequested,
+  );
+  const [collapsedOrganizations, setCollapsedOrganizations] = useState<ReadonlySet<OrganizationId>>(
+    new Set(),
+  );
+  const [organizationDialog, setOrganizationDialog] = useState<OrganizationDialogTarget | null>(
+    null,
+  );
   const boringSidebarEnabled = useClientSettings((settings) => settings.boringSidebarEnabled);
+  const organizationNavigationEnabled = Array.from(serverConfigs.values()).some(
+    (config) => config.settings?.projectOrganizations !== undefined,
+  );
   const folderRowsMultiline = useClientSettings((settings) => settings.boringSidebarMultilineRows);
   const storedRowLayout = useClientSettings((settings) => settings.sidebarRowLayout);
   const newThreadContext = useHandleNewThread();
@@ -1152,6 +1189,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // The viewport outlives the scope and does not anchor, so a new list starts at the top.
   const setProjectScopeKeys = useStableCallback((keys: readonly string[]) => {
     clearSelection();
+    setOrganizationScope(null);
     setPersistedProjectScopeKeys(keys);
     scrollSidebarToTop(sidebarContentRef.current);
   });
@@ -1244,9 +1282,78 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setDepartingThreadKey((current) => (current === threadKey ? null : current));
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
   const rowLayout = resolveSidebarRowLayout(storedRowLayout);
-  const scopedProjectGroups = revealWidensScope ? [] : chosenProjectGroups;
+  const organizationTargets = new Map<OrganizationId, OrganizationDialogTarget>();
+  const defaultEnvironmentId =
+    primaryEnvironmentId !== null && connectedEnvironmentIds.includes(primaryEnvironmentId)
+      ? primaryEnvironmentId
+      : (connectedEnvironmentIds[0] ?? null);
+  const defaultOrganizationName = gt`Default organization`;
+  if (defaultEnvironmentId !== null) {
+    organizationTargets.set(DEFAULT_ORGANIZATION_ID, {
+      mode: "organization",
+      environmentId: defaultEnvironmentId,
+      organizationId: DEFAULT_ORGANIZATION_ID,
+      name: defaultOrganizationName,
+      projectsFolder:
+        serverConfigs.get(defaultEnvironmentId)?.settings?.projectOrganizations?.[
+          DEFAULT_ORGANIZATION_ID
+        ]?.projectsFolder ?? null,
+    });
+  }
+  for (const [environmentId, config] of serverConfigs) {
+    for (const [organizationId, organization] of Object.entries(
+      config.settings?.projectOrganizations ?? {},
+    )) {
+      if (organizationId === DEFAULT_ORGANIZATION_ID) continue;
+      organizationTargets.set(organizationId, {
+        mode: "organization",
+        environmentId,
+        organizationId,
+        ...organization,
+      });
+    }
+  }
+  const organizationNames = new Map<OrganizationId, string>([
+    [DEFAULT_ORGANIZATION_ID, defaultOrganizationName],
+  ]);
+  for (const [id, target] of organizationTargets) organizationNames.set(id, target.name);
+  for (const project of projectGroups) {
+    if (project.organizationId && !organizationNames.has(project.organizationId)) {
+      organizationNames.set(project.organizationId, gt`Organization`);
+    }
+  }
+  const activeOrganization =
+    organizationScope !== null && organizationNames.has(organizationScope)
+      ? organizationScope
+      : null;
+  const organizationGroups =
+    activeOrganization === null
+      ? []
+      : projectGroups.filter(
+          (project) => (project.organizationId ?? DEFAULT_ORGANIZATION_ID) === activeOrganization,
+        );
+  const scopedProjectGroups =
+    activeOrganization !== null ? organizationGroups : revealWidensScope ? [] : chosenProjectGroups;
+  const selectOrganization = (id: OrganizationId) => {
+    setProjectScopeKeys([]);
+    setOrganizationScope(id);
+    setCollapsedOrganizations(
+      (current) => new Set([...current].filter((collapsed) => collapsed !== id)),
+    );
+  };
+  const startOrganizationProject = (id: OrganizationId) => {
+    const target = organizationTargets.get(id);
+    if (target) setOrganizationDialog({ ...target, mode: "project" });
+  };
   const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
-  const scopedProjectKeys = revealWidensScope ? null : chosenScopeProjectKeys;
+  const scopedProjectKeys =
+    activeOrganization !== null
+      ? new Set(scopedProjectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`))
+      : revealWidensScope
+        ? null
+        : chosenScopeProjectKeys;
+  // Organizations show the whole tree; a selection scopes search and new chats, not the rows.
+  const listedProjectKeys = organizationNavigationEnabled ? null : scopedProjectKeys;
   const searchEnvironmentLabels =
     environmentLabelById.size > 1
       ? Object.fromEntries(
@@ -1257,7 +1364,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         )
       : undefined;
   const threadSearch = useThreadSearch(connectedEnvironmentIds, threadSearchQuery, {
-    ...(scopedProjectGroups.length === 0
+    ...(activeOrganization === null && scopedProjectGroups.length === 0
       ? {}
       : { projectIdsByEnvironment: groupProjectIdsByEnvironment(scopedProjectRefs) }),
     ...(searchEnvironmentLabels === undefined
@@ -1381,8 +1488,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     pinnedKeysById,
     activeKeysById,
   } = useSidebarThreads({
-    projectScopeKey,
-    scopedProjectKeys,
+    projectScopeKey: listedProjectKeys === null ? null : projectScopeKey,
+    scopedProjectKeys: listedProjectKeys,
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
@@ -1390,14 +1497,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     delegatedUnderParent,
     routeRowThreadKey,
     departingThreadKey,
-    folderGroups: boringSidebarEnabled
-      ? scopedProjectGroups.length === 0
-        ? // An archived project keeps a folder for its active threads, below the rest.
-          [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
-        : scopedProjectGroups
-      : null,
+    folderGroups: organizationNavigationEnabled
+      ? projectGroups.filter(
+          (group) =>
+            !hiddenOrganizationIds.includes(group.organizationId ?? DEFAULT_ORGANIZATION_ID),
+        )
+      : boringSidebarEnabled
+        ? scopedProjectGroups.length > 0
+          ? scopedProjectGroups
+          : [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
+        : null,
     keepEmptyFolders: (group) =>
-      scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
+      organizationNavigationEnabled ||
+      scopedProjectGroups.length > 0 ||
+      (group.pinned && !group.archived),
   });
 
   const setThreadGroups = useSetThreadGroups();
@@ -1405,7 +1518,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     useSidebarOutlines({
       sections: [
         ["pinned", pinnedThreads],
-        ["active", projectFolders === null ? activeThreads : []],
+        [
+          "active",
+          projectFolders === null
+            ? activeThreads
+            : activeThreads.filter((thread) => thread.group != null),
+        ],
         ["working", workingShelfExpanded ? visibleWorkingThreads : []],
         ["snoozed", snoozedShelfExpanded ? visibleSnoozedThreads : []],
         ["settled", settledShelfExpanded ? renderedSettledThreads : []],
@@ -1531,7 +1649,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const snoozedThreadKeysRef = useRef(snoozedThreadKeys);
 
   const { draftIds, routeDraftComposer } = useSidebarDrafts(
-    scopedProjectKeys,
+    listedProjectKeys,
     routeDraftIdForRows,
     draftTerminalLabels,
   );
@@ -2257,7 +2375,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         event.activatorEvent instanceof PointerEvent ? event.activatorEvent.clientY : null,
     });
   };
-  const hasProjectFolders = projectFolders !== null && projectFolders.length > 0;
+  const hasProjectFolders =
+    projectFolders !== null && (organizationNavigationEnabled || projectFolders.length > 0);
   // Subscribe to draft content only when an otherwise empty sidebar could toggle its empty state.
   const canShowEmptyState =
     !isSearchingThreads &&
@@ -2271,8 +2390,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       !Object.entries(store.draftThreadsByThreadKey).some(
         ([draftKey, session]) =>
           session.promotedTo == null &&
-          (scopedProjectKeys === null ||
-            scopedProjectKeys.has(`${session.environmentId}:${session.projectId}`)) &&
+          (listedProjectKeys === null ||
+            listedProjectKeys.has(`${session.environmentId}:${session.projectId}`)) &&
           (draftTerminalLabel(session, draftTerminalLabels) !== null ||
             composerDraftHasUserContent(store.draftsByThreadKey[draftKey])),
       ),
@@ -3464,12 +3583,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const scopedProjectRef = resolveScopedNewThreadProjectRef({
       shiftKey: event?.shiftKey ?? false,
       // The folder sidebar's header button always opens the picker.
-      scopedProjectGroups: boringSidebarEnabled ? [] : scopedProjectGroups,
+      scopedProjectGroups: activeOrganization === null ? scopedProjectGroups : [],
       viewed: newThreadContext.activeThread ?? newThreadContext.activeDraftThread,
     });
     if (scopedProjectRef) {
       if (isMobile) setOpenMobile(false);
       void handleNewThread(scopedProjectRef);
+      return;
+    }
+    if (organizationNavigationEnabled && !event?.shiftKey && projectScopeKeys.length === 0) {
+      startOrganizationProject(activeOrganization ?? DEFAULT_ORGANIZATION_ID);
       return;
     }
     if (
@@ -3501,18 +3624,70 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ? shortcutLabelForCommand(keybindings, "chat.newLocal")
       : undefined);
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
+  const requestedTarget = newOrganizationProjectRequested
+    ? organizationTargets.get(activeOrganization ?? DEFAULT_ORGANIZATION_ID)
+    : undefined;
+  const dialog =
+    organizationDialog ??
+    (requestedTarget ? { ...requestedTarget, mode: "project" as const } : null);
   return (
     <SidebarFolderDrop>
       <SidebarChromeHeader isElectron={isElectron} />
+      {dialog ? (
+        <SidebarOrganizationDialog
+          target={dialog}
+          machines={connectedEnvironmentIds.flatMap((environmentId) => {
+            const organizationId = dialog.organizationId ?? DEFAULT_ORGANIZATION_ID;
+            const organization =
+              serverConfigs.get(environmentId)?.settings?.projectOrganizations[organizationId];
+            if (organizationId !== DEFAULT_ORGANIZATION_ID && organization === undefined) return [];
+            return [
+              {
+                environmentId,
+                label: environmentLabelById.get(environmentId) ?? environmentId,
+                projectsFolder: organization?.projectsFolder ?? null,
+              },
+            ];
+          })}
+          onClose={() => {
+            setOrganizationDialog(null);
+            setNewOrganizationProjectRequested(false);
+          }}
+          onSelect={selectOrganization}
+          startThread={handleNewThread}
+          hasProjects={(environmentId) =>
+            projects.some(
+              (project) =>
+                project.environmentId === environmentId &&
+                (project.organizationId ?? DEFAULT_ORGANIZATION_ID) ===
+                  (dialog.organizationId ?? DEFAULT_ORGANIZATION_ID),
+            )
+          }
+        />
+      ) : null}
       <SidebarContent
         ref={sidebarContentRef}
         className="min-h-full"
         fixedHeader={
           <SidebarGroup className="z-[1]">
             <SidebarThreadHeader
-              hasProjects={projectGroups.length > 0}
+              hasProjects={projectGroups.length > 0 || defaultEnvironmentId !== null}
               projectScope={
                 <SidebarProjectScopeMenu
+                  organizations={organizationNavigationEnabled ? organizationNames : undefined}
+                  organizationId={activeOrganization}
+                  onAddOrganization={
+                    !organizationNavigationEnabled || defaultEnvironmentId === null
+                      ? undefined
+                      : () =>
+                          setOrganizationDialog({
+                            mode: "organization",
+                            environmentId: defaultEnvironmentId,
+                            name: "",
+                            projectsFolder: null,
+                          })
+                  }
+                  onSelectOrganization={selectOrganization}
                   scopeGroups={scopeGroups}
                   scopedProjectGroups={scopedProjectGroups}
                   projectScopeKeys={projectScopeKeys}
@@ -3527,7 +3702,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 />
               }
               onNewThread={handleNewThreadClick}
-              newThreadDisabled={projects.length === 0}
+              newThreadDisabled={defaultEnvironmentId === null && projects.length === 0}
               newThreadShortcutLabel={newThreadShortcutLabel}
               newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}
               showNewThreadInProjectHint={
@@ -3725,6 +3900,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       section: SidebarSection,
                       // The tree row of the project folder this row sits in.
                       folderRow?: string,
+                      nested?: boolean,
                     ) => {
                       const threadKey = scopedThreadKey(
                         scopeThreadRef(thread.environmentId, thread.id),
@@ -3734,7 +3910,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       const outline = outlines.get(threadKey);
                       const rowVariant = outline
                         ? "outline"
-                        : folderRow
+                        : folderRow && (boringSidebarEnabled || organizationNavigationEnabled)
                           ? folderRowsMultiline
                             ? "folder-multiline"
                             : "folder"
@@ -3753,6 +3929,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           }
                           thread={thread}
                           variant={rowVariant}
+                          nested={nested}
                           lastInGroup={
                             outline?.collapsed === true || outline?.members.at(-1) === thread
                           }
@@ -3956,60 +4133,145 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       }
                       if (item.kind === "thread") {
                         // Folders draw active rows in their own place below.
-                        if (projectFolders !== null && item.section === "active") continue;
+                        if (
+                          projectFolders !== null &&
+                          item.section === "active" &&
+                          threadByKey.get(item.key)?.group == null
+                        )
+                          continue;
                         if (!item.hidden)
                           items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
                         continue;
                       }
                       if (projectFolders !== null && item.marker === "active-placeholder") {
+                        const foldersByOrganization = new Map<
+                          OrganizationId,
+                          typeof projectFolders
+                        >();
                         for (const folder of projectFolders) {
-                          const folderRow = sidebarFolderRowId(folder.group.projectKey);
-                          const showMore = !folder.collapsed && folder.hiddenThreads.length > 0;
+                          const id = folder.group.organizationId ?? DEFAULT_ORGANIZATION_ID;
+                          const members = foldersByOrganization.get(id);
+                          if (members) members.push(folder);
+                          else foldersByOrganization.set(id, [folder]);
+                        }
+                        if (organizationNavigationEnabled && hiddenOrganizationIds.length > 0) {
                           items.push(
-                            <SidebarProjectFolderHeader
-                              key={`project-folder:${folder.group.projectKey}`}
-                              group={folder.group}
-                              collapsed={folder.collapsed}
-                              hiddenThreads={folder.hiddenThreads}
-                              onToggle={toggleProjectFolder}
-                              onNewThread={startThreadInProjectFolder}
-                              onContextMenu={handleProjectFolderContextMenu}
+                            <SidebarHiddenOrganizations
+                              key="hidden-organizations"
+                              organizations={organizationNames}
+                              hiddenIds={hiddenOrganizationIds}
+                              onShow={(id) => setOrganizationHidden(id, false)}
                             />,
                           );
-                          for (const thread of folder.threads) {
-                            items.push(renderThreadRow(thread, "active", folderRow));
-                          }
-                          if (showMore || folder.canShowLess) {
+                        }
+                        for (const [id, name] of organizationNames) {
+                          if (organizationNavigationEnabled && hiddenOrganizationIds.includes(id))
+                            continue;
+                          const collapsed = collapsedOrganizations.has(id);
+                          const target = organizationTargets.get(id);
+                          if (organizationNavigationEnabled)
                             items.push(
-                              <li
-                                key={`project-folder-more:${folder.group.projectKey}`}
-                                className="list-none"
-                              >
-                                <button
-                                  type="button"
-                                  data-sidebar-row={`${folderRow}:more`}
-                                  data-sidebar-parent={folderRow}
-                                  onClick={() =>
-                                    toggleProjectFolderShowAll(folder.group.projectKey)
-                                  }
-                                  className={REVEAL_ROW_CLASS_NAME}
-                                >
-                                  <ChevronDownIcon
-                                    aria-hidden
-                                    className={cn("size-4 shrink-0", !showMore && "rotate-180")}
-                                  />
-                                  {showMore
-                                    ? gt`${plural(
-                                        { count: folder.hiddenThreads.length },
-                                        {
-                                          one: part`Show ${{ count: folder.hiddenThreads.length }} more`,
-                                          other: part`Show ${{ count: folder.hiddenThreads.length }} more`,
-                                        },
-                                      )}`
-                                    : gt`Show less`}
-                                </button>
-                              </li>,
+                              <SidebarOrganizationHeader
+                                key={`organization:${id}`}
+                                name={name}
+                                collapsed={collapsed}
+                                selected={activeOrganization === id}
+                                onHide={() => {
+                                  setOrganizationHidden(id, true);
+                                  if (activeOrganization === id) setOrganizationScope(null);
+                                  const hiddenProjectKeys = new Set(
+                                    projectGroups
+                                      .filter(
+                                        (group) =>
+                                          (group.organizationId ?? DEFAULT_ORGANIZATION_ID) === id,
+                                      )
+                                      .map((group) => group.projectKey),
+                                  );
+                                  setProjectScopeKeys(
+                                    projectScopeKeys.filter((key) => !hiddenProjectKeys.has(key)),
+                                  );
+                                }}
+                                onSelect={() => selectOrganization(id)}
+                                onToggle={() =>
+                                  setCollapsedOrganizations((current) => {
+                                    const next = new Set(current);
+                                    if (!next.delete(id)) next.add(id);
+                                    return next;
+                                  })
+                                }
+                                onNewChat={target ? () => startOrganizationProject(id) : undefined}
+                                onSettings={
+                                  target ? () => setOrganizationDialog(target) : undefined
+                                }
+                              />,
                             );
+                          if (collapsed) continue;
+                          for (const folder of foldersByOrganization.get(id) ?? []) {
+                            const folderRow = sidebarFolderRowId(folder.group.projectKey);
+                            const showMore = !folder.collapsed && folder.hiddenThreads.length > 0;
+                            items.push(
+                              <SidebarProjectFolderHeader
+                                key={`project-folder:${folder.group.projectKey}`}
+                                group={folder.group}
+                                collapsed={folder.collapsed}
+                                hiddenThreads={folder.hiddenThreads}
+                                onToggle={toggleProjectFolder}
+                                onSelect={
+                                  organizationNavigationEnabled
+                                    ? () => setProjectScopeKeys([folder.group.projectKey])
+                                    : undefined
+                                }
+                                selected={projectScopeKeys.includes(folder.group.projectKey)}
+                                nested={organizationNavigationEnabled}
+                                onNewThread={startThreadInProjectFolder}
+                                onContextMenu={handleProjectFolderContextMenu}
+                              />,
+                            );
+                            for (const thread of folder.threads) {
+                              items.push(
+                                renderThreadRow(
+                                  thread,
+                                  "active",
+                                  folderRow,
+                                  organizationNavigationEnabled,
+                                ),
+                              );
+                            }
+                            if (showMore || folder.canShowLess) {
+                              items.push(
+                                <li
+                                  key={`project-folder-more:${folder.group.projectKey}`}
+                                  className={cn(
+                                    "list-none",
+                                    organizationNavigationEnabled && "ms-3",
+                                  )}
+                                >
+                                  <button
+                                    type="button"
+                                    data-sidebar-row={`${folderRow}:more`}
+                                    data-sidebar-parent={folderRow}
+                                    onClick={() =>
+                                      toggleProjectFolderShowAll(folder.group.projectKey)
+                                    }
+                                    className={REVEAL_ROW_CLASS_NAME}
+                                  >
+                                    <ChevronDownIcon
+                                      aria-hidden
+                                      className={cn("size-4 shrink-0", !showMore && "rotate-180")}
+                                    />
+                                    {showMore
+                                      ? gt`${plural(
+                                          { count: folder.hiddenThreads.length },
+                                          {
+                                            one: part`Show ${{ count: folder.hiddenThreads.length }} more`,
+                                            other: part`Show ${{ count: folder.hiddenThreads.length }} more`,
+                                          },
+                                        )}`
+                                      : gt`Show less`}
+                                  </button>
+                                </li>,
+                              );
+                            }
                           }
                         }
                         continue;
