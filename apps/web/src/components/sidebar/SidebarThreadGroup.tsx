@@ -16,7 +16,7 @@ import {
   type SnoozePreset,
 } from "../Sidebar.snooze";
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
-import type { ScopedProjectRef, ThreadGroup } from "@t3tools/contracts";
+import type { OrganizationId, ScopedProjectRef, ThreadGroup } from "@t3tools/contracts";
 import { T, part, plural, useGT, useMessages } from "gt-react";
 import {
   AlarmClockOffIcon,
@@ -24,6 +24,7 @@ import {
   ChevronDownIcon,
   CircleCheckIcon,
   EllipsisIcon,
+  FolderIcon,
   PencilIcon,
   PinIcon,
   PinOffIcon,
@@ -50,6 +51,8 @@ import {
   Menu,
   MenuItem,
   MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
   MenuSeparator,
   MenuTrigger,
   MenuSub,
@@ -200,6 +203,13 @@ export function SidebarThreadGroup(props: {
   /** Read when the menu opens: the projects and machines a new thread in the group can start in. */
   newThreadDestinations: () => readonly ThreadGroupDestination[];
   onNewThread: (projectRef: ScopedProjectRef) => void;
+  nested?: boolean | undefined;
+  inFolder?: boolean | undefined;
+  hasFollowingFolderItem?: boolean | undefined;
+  navigationParent?: string | undefined;
+  organizations?: ReadonlyArray<readonly [OrganizationId, string]> | undefined;
+  currentOrganizationId?: OrganizationId | null | undefined;
+  onMoveToOrganization?: ((organizationId: OrganizationId) => void) | undefined;
 }) {
   const gt = useGT();
   const { group, active, collapsed, members, id, section } = props.outline;
@@ -252,6 +262,8 @@ export function SidebarThreadGroup(props: {
       // The gap above is padding: the drag preview sums row heights and ignores margins.
       className={cn(
         "group/thread-group relative flex h-9 shrink-0 list-none items-center pt-1",
+        props.nested && "ms-3",
+        props.inFolder && "ps-7",
         dragging && "z-20 rounded-md bg-sidebar shadow-lg",
       )}
       style={{
@@ -277,11 +289,23 @@ export function SidebarThreadGroup(props: {
         setMenuOpen(true);
       }}
     >
+      {props.inFolder ? (
+        <span
+          aria-hidden
+          className="pointer-events-none absolute start-4.5 -top-px bottom-0 w-2.5 text-sidebar-foreground opacity-20"
+        >
+          {props.hasFollowingFolderItem ? (
+            <span className="absolute inset-y-0 start-0 w-px bg-current" />
+          ) : null}
+          <span className="absolute start-0 top-0 h-[calc(--spacing(5)+1px)] w-full rounded-es border-s border-b border-current" />
+        </span>
+      ) : null}
       <button
         type="button"
         data-sidebar-row={id}
         data-sidebar-parent={
-          section === "active" || section === "pinned" ? undefined : `shelf:${section}`
+          props.navigationParent ??
+          (section === "active" || section === "pinned" ? undefined : `shelf:${section}`)
         }
         aria-expanded={!collapsed}
         onClick={props.onToggle}
@@ -474,6 +498,28 @@ export function SidebarThreadGroup(props: {
             </MenuSub>
           )}
           <MenuSeparator />
+          {props.organizations && props.organizations.length > 1 && props.onMoveToOrganization ? (
+            <MenuSub>
+              <MenuSubTrigger disabled={!props.canEdit}>
+                <FolderIcon />
+                <T>Move to organization</T>
+              </MenuSubTrigger>
+              <MenuSubPopup>
+                <MenuRadioGroup
+                  value={props.currentOrganizationId ?? undefined}
+                  onValueChange={(value) => {
+                    if (typeof value === "string") props.onMoveToOrganization?.(value);
+                  }}
+                >
+                  {props.organizations.map(([organizationId, name]) => (
+                    <MenuRadioItem key={organizationId} value={organizationId}>
+                      {name}
+                    </MenuRadioItem>
+                  ))}
+                </MenuRadioGroup>
+              </MenuSubPopup>
+            </MenuSub>
+          ) : null}
           <MenuItem disabled={!props.canEdit} onClick={() => props.onEdit("rename")}>
             <PencilIcon />
             <T>Rename group</T>

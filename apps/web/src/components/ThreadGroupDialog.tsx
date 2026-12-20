@@ -147,7 +147,10 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
     if (!name.trim()) return;
     void apply(
       request.kind === "rename"
-        ? { id: request.group.id, name: name.trim() }
+        ? {
+            ...request.group,
+            name: name.trim(),
+          }
         : (namedGroup ?? { id: randomUUID(), name: name.trim() }),
     );
   };

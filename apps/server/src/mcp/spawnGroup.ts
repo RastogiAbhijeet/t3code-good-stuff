@@ -157,7 +157,12 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
       // Another launch or the user changed the parent's group first. The new thread follows it.
       // An unchanged group was refused for another reason, such as Thread groups turned off.
       const current = yield* groupOfParent;
-      if (current?.id === parent.group?.id && current?.name === parent.group?.name) return;
+      if (
+        current?.id === parent.group?.id &&
+        current?.name === parent.group?.name &&
+        current?.organizationId === parent.group?.organizationId
+      )
+        return;
       group = current;
     }
     if (group === undefined) return;

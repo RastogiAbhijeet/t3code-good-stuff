@@ -3928,10 +3928,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     const renderThreadRow = (
                       thread: EnvironmentThreadShell,
                       section: SidebarSection,
-                      // The tree row of the project folder this row sits in.
-                      folderRow?: string,
-                      nested?: boolean,
+                      options?: {
+                        // The tree row of the project folder this row sits in.
+                        folderRow?: string;
+                        nested?: boolean;
+                        lastInFolder?: boolean;
+                        lastInOutline?: boolean;
+                        inFolderGroup?: boolean;
+                        hasFollowingFolderItem?: boolean;
+                        activeFolder?: boolean;
+                      },
                     ) => {
+                      const folderRow = options?.folderRow;
+                      const nested = options?.nested;
                       const threadKey = scopedThreadKey(
                         scopeThreadRef(thread.environmentId, thread.id),
                       );
@@ -3960,8 +3969,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           thread={thread}
                           variant={rowVariant}
                           nested={nested}
+                          inFolderGroup={options?.inFolderGroup}
+                          hasFollowingFolderItem={options?.hasFollowingFolderItem}
                           lastInGroup={
-                            outline?.collapsed === true || outline?.members.at(-1) === thread
+                            outline
+                              ? (options?.lastInOutline ??
+                                (outline.collapsed === true || outline.members.at(-1) === thread))
+                              : (options?.lastInFolder ?? false)
                           }
                           followsGroupDrag={outline !== undefined && outline === draggedOutline}
                           dragInGroup={
@@ -3970,7 +3984,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 dragState.targetGroup !== null
                               : null
                           }
-                          activeGroup={outline?.active}
+                          activeGroup={outline ? outline.active : options?.activeFolder}
                           layout={rowLayout}
                           section={section}
                           navigationParent={
@@ -4076,14 +4090,52 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         onDraftContextMenu={handleDraftContextMenu}
                       />,
                     ];
+                    const organizationEntries = Array.from(organizationNames.entries());
+                    const moveThreadGroupToOrganization = (
+                      group: ThreadGroup,
+                      organizationId: OrganizationId,
+                    ) => {
+                      const members = threads.filter((t) => t.group?.id === group.id);
+                      if (!checkThreadOperations(members)) return;
+                      void setThreadGroups(
+                        members.map((thread) => ({
+                          thread,
+                          group: { ...group, organizationId },
+                        })),
+                      );
+                    };
                     const renderThreadGroupItem = (
                       outline: NonNullable<ReturnType<typeof groupOutlines.get>>,
+                      options?: {
+                        nested?: boolean;
+                        inFolder?: boolean;
+                        hasFollowingFolderItem?: boolean;
+                        navigationParent?: string;
+                        currentOrganizationId?: OrganizationId | null;
+                        allowMoveToOrganization?: boolean;
+                      },
                     ) => {
                       const pinTargets = groupPinTargets(outline);
+                      const canMoveOrganization =
+                        options?.allowMoveToOrganization === true &&
+                        organizationNavigationEnabled &&
+                        organizationEntries.length > 1;
                       return (
                         <SidebarThreadGroup
                           key={outline.id}
                           outline={outline}
+                          nested={options?.nested}
+                          inFolder={options?.inFolder}
+                          hasFollowingFolderItem={options?.hasFollowingFolderItem}
+                          navigationParent={options?.navigationParent}
+                          organizations={canMoveOrganization ? organizationEntries : undefined}
+                          currentOrganizationId={options?.currentOrganizationId ?? null}
+                          onMoveToOrganization={
+                            canMoveOrganization
+                              ? (organizationId) =>
+                                  moveThreadGroupToOrganization(outline.group, organizationId)
+                              : undefined
+                          }
                           canEdit={canOperateThreads(outline.members)}
                           canSettle={canOperateThreads(outline.members, true)}
                           canPin={
@@ -4157,18 +4209,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         />
                       );
                     };
-                    const activeGroupEntriesByOrganization = new Map<
-                      OrganizationId,
-                      Array<{
-                        outline: NonNullable<ReturnType<typeof groupOutlines.get>>;
-                        threads: EnvironmentThreadShell[];
-                      }>
-                    >();
-                    const crossOrganizationActiveGroups: Array<{
+                    type ActiveGroupEntry = {
                       outline: NonNullable<ReturnType<typeof groupOutlines.get>>;
                       threads: EnvironmentThreadShell[];
-                    }> = [];
+                    };
+                    const activeGroupEntriesByProjectKey = new Map<string, ActiveGroupEntry[]>();
+                    const activeGroupEntriesByOrganization = new Map<
+                      OrganizationId,
+                      ActiveGroupEntry[]
+                    >();
+                    const crossOrganizationActiveGroups: ActiveGroupEntry[] = [];
                     if (organizationNavigationEnabled && projectFolders !== null) {
+                      const folderKeyByProjectRef = new Map<string, string>();
+                      for (const folder of projectFolders) {
+                        for (const ref of folder.group.memberProjectRefs) {
+                          folderKeyByProjectRef.set(
+                            `${ref.environmentId}:${ref.projectId}`,
+                            folder.group.projectKey,
+                          );
+                        }
+                      }
                       for (const item of sidebarListItems) {
                         if (item.kind !== "group" || item.section !== "active") continue;
                         const outline = groupOutlines.get(item.key);
@@ -4179,6 +4239,37 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           );
                           return !outline.collapsed || key === routeRowThreadKey;
                         });
+                        const memberFolderKeys = new Set<string>();
+                        let allInKnownFolder = outline.members.length > 0;
+                        for (const member of outline.members) {
+                          const folderKey = folderKeyByProjectRef.get(
+                            `${member.environmentId}:${member.projectId}`,
+                          );
+                          if (folderKey === undefined) {
+                            allInKnownFolder = false;
+                            break;
+                          }
+                          memberFolderKeys.add(folderKey);
+                        }
+                        const entry: ActiveGroupEntry = { outline, threads: visibleMembers };
+                        if (allInKnownFolder && memberFolderKeys.size === 1) {
+                          const [folderKey] = memberFolderKeys;
+                          const bucket = activeGroupEntriesByProjectKey.get(folderKey!);
+                          if (bucket) bucket.push(entry);
+                          else activeGroupEntriesByProjectKey.set(folderKey!, [entry]);
+                          continue;
+                        }
+                        const explicitOrgId =
+                          outline.group.organizationId &&
+                          organizationNames.has(outline.group.organizationId)
+                            ? outline.group.organizationId
+                            : null;
+                        if (explicitOrgId !== null) {
+                          const bucket = activeGroupEntriesByOrganization.get(explicitOrgId);
+                          if (bucket) bucket.push(entry);
+                          else activeGroupEntriesByOrganization.set(explicitOrgId, [entry]);
+                          continue;
+                        }
                         const orgIds = new Set<OrganizationId>(
                           outline.members.map(
                             (member) =>
@@ -4186,7 +4277,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 ?.organizationId ?? DEFAULT_ORGANIZATION_ID,
                           ),
                         );
-                        const entry = { outline, threads: visibleMembers };
                         if (orgIds.size === 1) {
                           const [orgId] = orgIds;
                           const bucket = activeGroupEntriesByOrganization.get(orgId!);
@@ -4225,7 +4315,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       }
                       if (projectFolders !== null && item.marker === "active-placeholder") {
                         for (const entry of crossOrganizationActiveGroups) {
-                          items.push(renderThreadGroupItem(entry.outline));
+                          items.push(
+                            renderThreadGroupItem(entry.outline, {
+                              currentOrganizationId: null,
+                              allowMoveToOrganization: true,
+                            }),
+                          );
                           for (const member of entry.threads) {
                             items.push(renderThreadRow(member, "active"));
                           }
@@ -4293,20 +4388,50 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             );
                           if (collapsed) continue;
                           for (const entry of activeGroupEntriesByOrganization.get(id) ?? []) {
-                            items.push(renderThreadGroupItem(entry.outline));
+                            items.push(
+                              renderThreadGroupItem(entry.outline, {
+                                nested: organizationNavigationEnabled,
+                                currentOrganizationId: id,
+                                allowMoveToOrganization: true,
+                              }),
+                            );
                             for (const member of entry.threads) {
-                              items.push(renderThreadRow(member, "active"));
+                              items.push(
+                                renderThreadRow(member, "active", {
+                                  nested: organizationNavigationEnabled,
+                                }),
+                              );
                             }
                           }
                           for (const folder of foldersByOrganization.get(id) ?? []) {
                             const folderRow = sidebarFolderRowId(folder.group.projectKey);
+                            const folderGroups =
+                              activeGroupEntriesByProjectKey.get(folder.group.projectKey) ?? [];
+                            const visibleFolderGroups = folder.collapsed
+                              ? folderGroups.filter((entry) => entry.outline.active)
+                              : folderGroups;
+                            const hiddenGroupMembers = folder.collapsed
+                              ? folderGroups.flatMap((entry) =>
+                                  entry.outline.members.filter(
+                                    (member) => threadShellKey(member) !== routeRowThreadKey,
+                                  ),
+                                )
+                              : EMPTY_THREADS;
+                            const folderHiddenThreads =
+                              hiddenGroupMembers.length > 0
+                                ? [...hiddenGroupMembers, ...folder.hiddenThreads]
+                                : folder.hiddenThreads;
                             const showMore = !folder.collapsed && folder.hiddenThreads.length > 0;
+                            const hasMoreRow = showMore || folder.canShowLess;
+                            const folderHasActiveThread = folder.threads.some(
+                              (thread) => threadShellKey(thread) === routeRowThreadKey,
+                            );
                             items.push(
                               <SidebarProjectFolderHeader
                                 key={`project-folder:${folder.group.projectKey}`}
                                 group={folder.group}
                                 collapsed={folder.collapsed}
-                                hiddenThreads={folder.hiddenThreads}
+                                hiddenThreads={folderHiddenThreads}
                                 onToggle={toggleProjectFolder}
                                 onSelect={
                                   organizationNavigationEnabled
@@ -4319,25 +4444,61 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 onContextMenu={handleProjectFolderContextMenu}
                               />,
                             );
-                            for (const thread of folder.threads) {
+                            for (const [groupIndex, entry] of visibleFolderGroups.entries()) {
+                              const hasFollowingFolderItem =
+                                groupIndex < visibleFolderGroups.length - 1 ||
+                                folder.threads.length > 0 ||
+                                hasMoreRow;
+                              const renderedMembers = folder.collapsed
+                                ? entry.outline.members.filter(
+                                    (member) => threadShellKey(member) === routeRowThreadKey,
+                                  )
+                                : entry.threads;
                               items.push(
-                                renderThreadRow(
-                                  thread,
-                                  "active",
+                                renderThreadGroupItem(entry.outline, {
+                                  nested: organizationNavigationEnabled,
+                                  inFolder: true,
+                                  hasFollowingFolderItem,
+                                  navigationParent: folderRow,
+                                }),
+                              );
+                              for (const [memberIndex, member] of renderedMembers.entries()) {
+                                items.push(
+                                  renderThreadRow(member, "active", {
+                                    nested: organizationNavigationEnabled,
+                                    inFolderGroup: true,
+                                    hasFollowingFolderItem,
+                                    lastInOutline: memberIndex === renderedMembers.length - 1,
+                                  }),
+                                );
+                              }
+                            }
+                            for (const [threadIndex, thread] of folder.threads.entries()) {
+                              items.push(
+                                renderThreadRow(thread, "active", {
                                   folderRow,
-                                  organizationNavigationEnabled,
-                                ),
+                                  nested: organizationNavigationEnabled,
+                                  lastInFolder:
+                                    threadIndex === folder.threads.length - 1 && !hasMoreRow,
+                                  activeFolder: folderHasActiveThread,
+                                }),
                               );
                             }
-                            if (showMore || folder.canShowLess) {
+                            if (hasMoreRow) {
                               items.push(
                                 <li
                                   key={`project-folder-more:${folder.group.projectKey}`}
                                   className={cn(
-                                    "list-none",
+                                    "relative list-none ps-7",
                                     organizationNavigationEnabled && "ms-3",
                                   )}
                                 >
+                                  <span
+                                    aria-hidden
+                                    className="pointer-events-none absolute start-4.5 -top-px bottom-0 w-2.5 text-sidebar-foreground opacity-20"
+                                  >
+                                    <span className="absolute start-0 top-0 h-[calc(--spacing(4.5)+1px)] w-full rounded-es border-s border-b border-current" />
+                                  </span>
                                   <button
                                     type="button"
                                     data-sidebar-row={`${folderRow}:more`}

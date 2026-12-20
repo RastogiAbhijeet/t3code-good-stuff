@@ -1920,6 +1920,7 @@ function draftThreadsEqual(left: DraftThreadState | undefined, right: DraftThrea
     worktreeRepositoriesEqual(left.worktreeRepositories, right.worktreeRepositories) &&
     left.group?.id === right.group?.id &&
     left.group?.name === right.group?.name &&
+    left.group?.organizationId === right.group?.organizationId &&
     scopedThreadRefsEqual(left.promotedTo, right.promotedTo)
   );
 }
