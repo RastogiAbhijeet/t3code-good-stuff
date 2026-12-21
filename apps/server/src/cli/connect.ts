@@ -14,6 +14,7 @@ import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Signature from "effect/crypto/Signature";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -22,9 +23,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as References from "effect/References";
-import * as Schema from "effect/Schema";
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
@@ -33,19 +33,19 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BootService from "../cloud/bootService.ts";
 import * as CliState from "../cloud/CliState.ts";
 import * as CliTokenManager from "../cloud/CliTokenManager.ts";
+import * as EnvironmentKeys from "../cloud/environmentKeys.ts";
+import * as HostEnrollment from "../cloud/HostEnrollment.ts";
 import { formatReachabilityFailure } from "../cloud/ConnectReachability.ts";
 import { filterRelayResponse } from "../cloud/relayResponse.ts";
 import {
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
   CLOUD_LINK_REVOKED,
   CLOUD_LINKED_USER_ID,
-  isAgentActivityPublishingEnabledValue,
   PUBLISH_AGENT_ACTIVITY_SECRET,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
   RELAY_URL_SECRET,
 } from "../cloud/config.ts";
 import { relayUrlConfig } from "../cloud/publicConfig.ts";
-import * as RelayTracing from "../cloud/relayTracing.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
@@ -63,8 +63,6 @@ const jsonFlag = Flag.Boolean("json").pipe(
   Flag.withDescription("Emit JSON instead of human-readable output."),
   Flag.withDefault(false),
 );
-
-const isCloudCliTokenManagerError = Schema.is(CliTokenManager.CloudCliTokenManagerError);
 
 export const headlessFlag = Flag.Boolean("headless").pipe(
   Flag.withDescription(
@@ -128,7 +126,7 @@ const authorizeCli = Effect.fn("cloud.cli.authorize")(function* (options: {
     showDeviceAuthorizationPrompt,
   ).pipe(
     Effect.mapError((cause) =>
-      isCloudCliTokenManagerError(cause)
+      CliTokenManager.isCloudCliTokenManagerError(cause)
         ? cause
         : new CliTokenManager.CloudCliAuthorizationError({ cause }),
     ),
@@ -490,6 +488,18 @@ export const disconnectCloud = Effect.fn("cloud.cli.disconnect")(function* (opti
   readonly clearAuthorization: boolean;
 }) {
   yield* CliState.setCliDesiredCloudLink(false);
+  // Drop any open host request first, under its lock, so the server cannot
+  // activate it after the live unlink below.
+  const hostRequest = yield* HostEnrollment.withHostRequestLock(
+    HostEnrollment.removeLocalHostRequestUnlocked(),
+  );
+  if (hostRequest !== null && HostEnrollment.isActiveHostRequestStatus(hostRequest.status)) {
+    yield* HostEnrollment.cancelHostRequest(hostRequest).pipe(
+      Effect.provide(EnvironmentKeys.layer),
+      Effect.timeout("5 seconds"),
+      Effect.ignore,
+    );
+  }
   const liveResult = yield* runLiveCloudUnlink();
   const relayResult = yield* Effect.exit(unlinkRelayEnvironment());
   yield* CliState.clearPersistedCloudLink;
@@ -524,6 +534,7 @@ export const runCloudCommand = Effect.fn("cloud.cli.run_cloud_command")(function
     | EnvironmentAuth.EnvironmentAuth
     | BootService.BootService
     | SecureRandom.SecureRandom
+    | Signature.Signature
     | FileSystem.FileSystem
     | Path.Path
     | HttpClient.HttpClient
@@ -548,9 +559,7 @@ export const runCloudCommand = Effect.fn("cloud.cli.run_cloud_command")(function
     RelayClient.layerCloudflared({ baseDir: config.baseDir }),
     EnvironmentAuth.layerRuntime,
     CliService.layer(config),
-    RelayTracing.layerHeadlessRelayClient.pipe(Layer.provide(ManagedPolicy.layer)),
   ).pipe(
-    Layer.provideMerge(FetchHttpClient.layer),
     Layer.provideMerge(ServerConfig.layer(config)),
     Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
   );
@@ -573,40 +582,32 @@ function formatRelayClientReady(version: string): string {
 
 const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(function* (options: {
   readonly headless: boolean;
-  readonly publishOnly?: boolean;
   /** For `t3 up`, where the user already chose T3 Connect: install it quietly, without asking. */
   readonly installRelayClient?: boolean;
 }) {
-  const publishOnly = options.publishOnly ?? false;
-  if (!publishOnly) {
-    const relayClient = yield* RelayClient.RelayClient;
-    const installed = yield* acquireRelayClientForLink(
-      relayClient,
-      options.installRelayClient === true ? () => Effect.succeed(true) : confirmRelayClientInstall,
-      options.installRelayClient === true
-        ? (event) =>
-            event.type === "progress" && event.stage === "downloading"
-              ? Console.log("Installing the T3 Connect relay client...")
-              : Effect.void
-        : reportRelayClientInstallProgress,
-    );
-    if (Option.isNone(installed)) {
-      yield* Console.log("T3 Connect setup cancelled. The relay client was not installed.");
-      return null;
-    }
-    if (options.installRelayClient !== true) {
-      yield* Console.log(formatRelayClientReady(installed.value.version));
-    }
+  const relayClient = yield* RelayClient.RelayClient;
+  const installed = yield* acquireRelayClientForLink(
+    relayClient,
+    options.installRelayClient === true ? () => Effect.succeed(true) : confirmRelayClientInstall,
+    options.installRelayClient === true
+      ? (event) =>
+          event.type === "progress" && event.stage === "downloading"
+            ? Console.log("Installing the T3 Connect relay client...")
+            : Effect.void
+      : reportRelayClientInstallProgress,
+  );
+  if (Option.isNone(installed)) {
+    yield* Console.log("T3 Connect setup cancelled. The relay client was not installed.");
+    return null;
+  }
+  if (options.installRelayClient !== true) {
+    yield* Console.log(formatRelayClientReady(installed.value.version));
   }
 
   const identity = yield* authorizeCli(options);
-  yield* CliState.setCliDesiredCloudLink(true, publishOnly ? "publish_only" : "managed");
+  yield* CliState.setCliDesiredCloudLink(true, "managed");
   if (yield* CliState.dropRevokedCloudLink) {
     yield* Console.log("Replacing the link T3 Connect revoked.");
-  }
-  if (publishOnly) {
-    const secrets = yield* ServerSecretStore.ServerSecretStore;
-    yield* secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, stringToBytes("true"));
   }
   return { identity } as const;
 });
@@ -634,9 +635,7 @@ const connectLinkCommand = Command.make("link", {
   ...projectLocationFlags,
   headless: headlessFlag,
   publishOnly: Flag.Boolean("publish-only").pipe(
-    Flag.withDescription(
-      "Link to publish agent activity only, with no managed tunnel. Reach this environment out of band (e.g. Tailscale).",
-    ),
+    Flag.withDescription("Agent activity publishing is disabled in this build."),
     Flag.withDefault(false),
   ),
 }).pipe(
@@ -647,14 +646,19 @@ const connectLinkCommand = Command.make("link", {
       Effect.gen(function* () {
         yield* requireConnectAllowed;
         yield* Console.log("T3 Connect\n");
+        if (flags.publishOnly) {
+          yield* Console.error("Agent activity publishing is disabled in this build.");
+          return;
+        }
         const linked = yield* linkEnvironmentForConnect(flags);
         if (linked) {
-          const serveCommand = yield* resolveHostCliHint("serve", flags.baseDir);
-          yield* Console.log(
-            flags.publishOnly
-              ? `✓ Authorized${connectedAs(linked.identity)}\n\nNext\n  Start T3 to publish agent activity (no managed tunnel).`
-              : `✓ Authorized${connectedAs(linked.identity)}\n\nNext\n  Start the server with \`${serveCommand}\` to make this machine reachable.`,
-          );
+          const config = yield* ServerConfig.ServerConfig;
+          const running = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
+          const purpose = "make this machine reachable";
+          const next = Option.isSome(running)
+            ? `A T3 Code server is already running. Restart it to ${purpose}: run \`${yield* resolveHostCliHint("service restart", flags.baseDir)}\` for the background service, or stop the server and start it again.`
+            : `Start the server with \`${yield* resolveHostCliHint("serve", flags.baseDir)}\` to ${purpose}.`;
+          yield* Console.log(`✓ Authorized${connectedAs(linked.identity)}\n\nNext\n  ${next}`);
         }
       }),
     ),
@@ -682,7 +686,6 @@ const connectStatusCommand = Command.make("status", {
           relayCredential,
           cloudUserId,
           relayUrl,
-          publishAgentActivity,
           revoked,
           executable,
           linkMode,
@@ -694,7 +697,6 @@ const connectStatusCommand = Command.make("status", {
             secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
             secrets.get(CLOUD_LINKED_USER_ID),
             secrets.get(RELAY_URL_SECRET),
-            secrets.get(PUBLISH_AGENT_ACTIVITY_SECRET),
             secrets.get(CLOUD_LINK_REVOKED),
             relayClient.resolve,
             CliState.readCliDesiredLinkMode,
@@ -715,9 +717,7 @@ const connectStatusCommand = Command.make("status", {
           revoked: Option.isSome(cloudUserId) && Option.isSome(revoked),
           cloudUserId: Option.isSome(cloudUserId) ? bytesToString(cloudUserId.value) : null,
           relayUrl: Option.isSome(relayUrl) ? bytesToString(relayUrl.value) : null,
-          publishAgentActivity: isAgentActivityPublishingEnabledValue(
-            Option.isSome(publishAgentActivity) ? bytesToString(publishAgentActivity.value) : null,
-          ),
+          publishAgentActivity: false,
           relayClient: executable,
           linkMode,
           reachability,

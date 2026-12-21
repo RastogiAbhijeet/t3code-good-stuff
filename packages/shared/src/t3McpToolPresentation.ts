@@ -50,6 +50,8 @@ export type T3McpToolSummaryAction =
   | "project-update"
   | "project-delete"
   | "project-clone"
+  | "organization-list"
+  | "organization-update"
   | "environment-read"
   | "environment-links"
   | "environment-link"
@@ -57,6 +59,9 @@ export type T3McpToolSummaryAction =
   | "environment-update"
   | "theme-read"
   | "theme-set"
+  | "mcp-server-list"
+  | "mcp-server-update"
+  | "mcp-server-remove"
   | "attachment-prepare"
   | "attachment-discard"
   | "attachment-send"
@@ -77,6 +82,7 @@ export type T3McpToolSummaryAction =
   | "list-thread-issues"
   | "read-pr"
   | "list-repo-prs"
+  | "search-repo-prs"
   | "create-pr"
   | "update-pr"
   | "respond-pr"
@@ -114,6 +120,18 @@ const T3_MCP_SERVER_ALIASES = new Set([
   "t3-code-direct",
   "t3_code_direct",
 ]);
+
+// `server: null` removes the server, so that call reads as a removal.
+const MCP_SERVER_REMOVE = tool(
+  ["Remove", "Removing", "Removed", "an MCP server"],
+  "mcp-server-remove",
+);
+
+const PULL_REQUEST_SEARCH = tool(
+  ["Search", "Searching", "Searched", "pull requests"],
+  "search-repo-prs",
+  "pull-request",
+);
 
 const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   link_pull_request: tool(
@@ -395,6 +413,7 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   ),
   t3_thread_search: tool(["Search", "Searching", "Searched", "thread content"], "thread-search"),
   t3_thread_transfers: tool(["Read", "Reading", "Read", "thread transfers"], "thread-transfers"),
+  t3_thread_move: tool(["Move", "Moving", "Moved", "a thread to another project"], "thread-update"),
   t3_thread_organize: tool(["Organize", "Organizing", "Organized", "a thread"], "thread-organize"),
   t3_thread_update: tool(["Update", "Updating", "Updated", "T3 thread metadata"], "thread-update"),
   t3_worktree_list: tool(["List", "Listing", "Listed", "workspace branches"], "worktree-list"),
@@ -403,6 +422,10 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   t3_environment_read: tool(
     ["Read", "Reading", "Read", "environment preferences"],
     "environment-read",
+  ),
+  t3_thread_handoff: tool(
+    ["Ask", "Asking", "Asked", "to move this thread to another environment"],
+    "thread-update",
   ),
   t3_environment_links: tool(
     ["List", "Listing", "Listed", "linked environments"],
@@ -422,13 +445,31 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   ),
   t3_theme_read: tool(["Read", "Reading", "Read", "themes"], "theme-read"),
   t3_theme_set: tool(["Set", "Setting", "Set", "the theme"], "theme-set"),
+  t3_mcp_servers_read: tool(["List", "Listing", "Listed", "MCP servers"], "mcp-server-list"),
+  t3_mcp_server_update: tool(
+    ["Set up", "Setting up", "Set up", "an MCP server"],
+    "mcp-server-update",
+  ),
   t3_thread_launch: tool(["Launch", "Launching", "Launched", "a project thread"], "thread-create"),
+  t3_thread_import: tool(
+    ["Import", "Importing", "Imported", "a thread from another environment"],
+    "thread-create",
+  ),
   t3_project_list: tool(["List", "Listing", "Listed", "projects"], "project-list"),
   t3_project_read: tool(["Read", "Reading", "Read", "a project"], "project-read"),
   t3_project_create: tool(["Register", "Registering", "Registered", "a project"], "project-create"),
   t3_project_update: tool(["Update", "Updating", "Updated", "a project"], "project-update"),
   t3_project_delete: tool(["Delete", "Deleting", "Deleted", "a project"], "project-delete"),
   t3_project_clone: tool(["Clone", "Cloning", "Cloned", "a repository"], "project-clone"),
+  t3_organization_list: tool(["List", "Listing", "Listed", "organizations"], "organization-list"),
+  t3_organization_update: tool(
+    ["Update", "Updating", "Updated", "an organization"],
+    "organization-update",
+  ),
+  t3_organization_delete: tool(
+    ["Delete", "Deleting", "Deleted", "an organization"],
+    "organization-update",
+  ),
   t3_attachment_prepare_upload: tool(
     ["Prepare", "Preparing", "Prepared", "an attachment upload"],
     "attachment-prepare",
@@ -526,7 +567,13 @@ export function resolveT3McpToolDefinition(
 ): T3McpToolDefinition | null {
   const name = toolName == null ? null : resolveT3McpToolName(toolName);
   if (name === null || !Object.hasOwn(T3_MCP_TOOLS, name)) return null;
-  const action = asSummaryInput(input)?.action;
+  const fields = asSummaryInput(input);
+  if (name === "pull_request_list") {
+    const query = fields?.query ?? asSummaryInput(fields?.args)?.query;
+    if (typeof query === "string" && query.trim() !== "") return PULL_REQUEST_SEARCH;
+  }
+  if (name === "t3_mcp_server_update" && fields?.server === null) return MCP_SERVER_REMOVE;
+  const action = fields?.action;
   const actionTool = typeof action === "string" ? ACTION_TOOLS[name]?.(action) : undefined;
   return actionTool !== undefined && Object.hasOwn(T3_MCP_TOOLS, actionTool)
     ? T3_MCP_TOOLS[actionTool]!

@@ -1,5 +1,7 @@
 import {
   type ApplicationProjectEvent,
+  DEFAULT_ORGANIZATION_ID,
+  OrganizationId,
   IsoDateTime,
   ModelSelection,
   type OrchestrationProjectShell,
@@ -11,6 +13,7 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { isWindowsAbsolutePath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -33,6 +36,7 @@ export class ProjectStoreV2Error extends Schema.TaggedError<ProjectStoreV2Error>
 export const ProjectRow = Schema.Struct({
   projectId: ProjectId,
   title: Schema.String,
+  organizationId: OrganizationId,
   hasCustomTitle: Schema.Boolean,
   workspaceRoot: Schema.String,
   defaultModelSelection: Schema.NullOr(ModelSelection),
@@ -63,6 +67,9 @@ const ProjectDbRow = Schema.Struct({
 function toShell(row: ProjectRow): OrchestrationProjectShell {
   return {
     id: row.projectId,
+    ...(row.organizationId === DEFAULT_ORGANIZATION_ID
+      ? {}
+      : { organizationId: row.organizationId }),
     title: row.title,
     hasCustomTitle: row.hasCustomTitle,
     workspaceRoot: row.workspaceRoot,
@@ -92,6 +99,7 @@ export class ProjectStoreV2 extends Context.Service<
     ) => Effect.Effect<Option.Option<ProjectRow>, ProjectStoreV2Error>;
     readonly list: (options?: {
       readonly projectIds?: ReadonlyArray<ProjectId>;
+      readonly workspaceRoots?: ReadonlyArray<string>;
       readonly includeDeleted?: boolean;
     }) => Effect.Effect<ReadonlyArray<ProjectRow>, ProjectStoreV2Error>;
     /** Workspace roots match by exact string; callers normalize before asking. */
@@ -103,6 +111,7 @@ export class ProjectStoreV2 extends Context.Service<
     ) => Effect.Effect<Option.Option<OrchestrationProjectShell>, ProjectStoreV2Error>;
     readonly listShells: (options?: {
       readonly projectIds?: ReadonlyArray<ProjectId>;
+      readonly workspaceRoots?: ReadonlyArray<string>;
     }) => Effect.Effect<ReadonlyArray<OrchestrationProjectShell>, ProjectStoreV2Error>;
   }
 >()("t3/orchestration-v2/ProjectStore/ProjectStoreV2") {}
@@ -117,12 +126,14 @@ export const make = Effect.gen(function* () {
       projectId: Schema.optional(ProjectId),
       projectIds: Schema.optional(Schema.Array(ProjectId)),
       workspaceRoot: Schema.optional(Schema.String),
+      workspaceRoots: Schema.optional(Schema.Array(Schema.String)),
       includeDeleted: Schema.Boolean,
     }),
     Result: ProjectDbRow,
     execute: (request) => sql`
       SELECT
         project_id AS "projectId",
+        organization_id AS "organizationId",
         title,
         has_custom_title AS "hasCustomTitle",
         workspace_root AS "workspaceRoot",
@@ -146,6 +157,9 @@ export const make = Effect.gen(function* () {
         ...(request.workspaceRoot === undefined
           ? []
           : [sql`workspace_root = ${request.workspaceRoot}`]),
+        ...(request.workspaceRoots === undefined
+          ? []
+          : [sql.in("workspace_root", request.workspaceRoots)]),
       ])}
       ORDER BY created_at ASC, project_id ASC
     `,
@@ -157,6 +171,7 @@ export const make = Effect.gen(function* () {
         (encoded) => sql`
           INSERT INTO projection_projects (
             project_id,
+            organization_id,
             title,
             has_custom_title,
             workspace_root,
@@ -175,6 +190,7 @@ export const make = Effect.gen(function* () {
           )
           VALUES (
             ${encoded.projectId},
+            ${encoded.organizationId},
             ${encoded.title},
             ${encoded.hasCustomTitle},
             ${encoded.workspaceRoot},
@@ -193,6 +209,7 @@ export const make = Effect.gen(function* () {
           )
           ON CONFLICT (project_id)
           DO UPDATE SET
+            organization_id = excluded.organization_id,
             title = CASE
               WHEN projection_projects.has_custom_title = 1 AND excluded.has_custom_title = 0
                 THEN projection_projects.title
@@ -231,6 +248,7 @@ export const make = Effect.gen(function* () {
   const list: ProjectStoreV2["Service"]["list"] = (options) =>
     selectRows({
       ...(options?.projectIds === undefined ? {} : { projectIds: options.projectIds }),
+      ...(options?.workspaceRoots === undefined ? {} : { workspaceRoots: options.workspaceRoots }),
       includeDeleted: options?.includeDeleted === true,
     }).pipe(NodeSqliteClient.readOnly, mapError("list"));
 
@@ -238,8 +256,22 @@ export const make = Effect.gen(function* () {
     workspaceRoot,
   ) =>
     selectRows({ workspaceRoot, includeDeleted: false }).pipe(
+      Effect.flatMap(([exact]) =>
+        exact !== undefined || !isWindowsAbsolutePath(workspaceRoot)
+          ? Effect.succeed(exact)
+          : // Windows paths are case-insensitive: another spelling of the folder is the same project.
+            selectRows({ includeDeleted: false }).pipe(
+              Effect.map((rows) =>
+                rows.find(
+                  (row) =>
+                    normalizeProjectPathForComparison(row.workspaceRoot) ===
+                    normalizeProjectPathForComparison(workspaceRoot),
+                ),
+              ),
+            ),
+      ),
       NodeSqliteClient.readOnly,
-      Effect.map((rows) => Option.fromUndefinedOr(rows[0])),
+      Effect.map(Option.fromUndefinedOr),
       mapError("findActiveByWorkspaceRoot"),
     );
 
@@ -249,6 +281,7 @@ export const make = Effect.gen(function* () {
         const payload = event.payload;
         return yield* upsertRow({
           projectId: payload.projectId,
+          organizationId: payload.organizationId ?? DEFAULT_ORGANIZATION_ID,
           title: payload.title,
           hasCustomTitle: false,
           workspaceRoot: payload.workspaceRoot,
@@ -279,6 +312,7 @@ export const make = Effect.gen(function* () {
       const payload = event.payload;
       yield* upsertRow({
         ...row,
+        organizationId: payload.organizationId ?? row.organizationId,
         ...(payload.title === undefined ? {} : { title: payload.title, hasCustomTitle: true }),
         ...(payload.workspaceRoot === undefined ? {} : { workspaceRoot: payload.workspaceRoot }),
         ...(payload.defaultModelSelection === undefined
@@ -308,9 +342,12 @@ export const make = Effect.gen(function* () {
       return get(projectId).pipe(Effect.map(Option.map(toShell)));
     }),
     listShells: Effect.fn("ProjectStoreV2.listShells")(function (options) {
-      return list(
-        options?.projectIds === undefined ? undefined : { projectIds: options.projectIds },
-      ).pipe(Effect.map((rows) => rows.map(toShell)));
+      return list({
+        ...(options?.projectIds === undefined ? {} : { projectIds: options.projectIds }),
+        ...(options?.workspaceRoots === undefined
+          ? {}
+          : { workspaceRoots: options.workspaceRoots }),
+      }).pipe(Effect.map((rows) => rows.map(toShell)));
     }),
   });
 });

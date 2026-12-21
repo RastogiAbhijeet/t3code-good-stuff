@@ -15,6 +15,9 @@ export const projectMutationOperation = Effect.fn("projectMutationOperation")(fu
       return yield* projects.create({
         commandId: mutation.commandId,
         projectId: mutation.projectId,
+        ...(mutation.organizationId === undefined
+          ? {}
+          : { organizationId: mutation.organizationId }),
         title: mutation.title,
         workspaceRoot: mutation.workspaceRoot,
         ...(mutation.createWorkspaceRootIfMissing === undefined
@@ -33,6 +36,9 @@ export const projectMutationOperation = Effect.fn("projectMutationOperation")(fu
       return yield* projects.update({
         commandId: mutation.commandId,
         projectId: mutation.projectId,
+        ...(mutation.organizationId === undefined
+          ? {}
+          : { organizationId: mutation.organizationId }),
         ...(mutation.title === undefined ? {} : { title: mutation.title }),
         ...(mutation.workspaceRoot === undefined ? {} : { workspaceRoot: mutation.workspaceRoot }),
         ...(mutation.defaultModelSelection === undefined
