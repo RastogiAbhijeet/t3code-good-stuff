@@ -182,7 +182,7 @@ export function useSidebarOutlines(input: {
   };
 }
 
-export const SidebarThreadGroup = memo(function SidebarThreadGroup(props: {
+interface SidebarThreadGroupProps {
   outline: Outline;
   canEdit: boolean;
   canSettle: boolean;
@@ -193,24 +193,81 @@ export const SidebarThreadGroup = memo(function SidebarThreadGroup(props: {
   draggable: boolean;
   /** The drag left the list, so the heading stays in place. */
   contextDrag: boolean;
-  onToggle: () => void;
-  onSettle: () => void;
+  onToggle: (outlineId: string) => void;
+  onSettle: (outlineId: string) => void;
   timestampFormat: TimestampFormat;
   snoozeNow: string;
-  onSnooze: (choice: Pick<SnoozePreset, "snoozedUntil">) => void;
-  onWake: () => void;
-  onEdit: (action: "rename" | "dissolve") => void;
+  onSnooze: (outlineId: string, choice: Pick<SnoozePreset, "snoozedUntil">) => void;
+  onWake: (outlineId: string) => void;
+  onEdit: (outlineId: string, action: "rename" | "dissolve") => void;
   /** Read when the menu opens: the projects and machines a new thread in the group can start in. */
-  newThreadDestinations: () => readonly ThreadGroupDestination[];
-  onNewThread: (projectRef: ScopedProjectRef) => void;
+  newThreadDestinations: (outlineId: string) => readonly ThreadGroupDestination[];
+  onNewThread: (outlineId: string, projectRef: ScopedProjectRef) => void;
   nested?: boolean | undefined;
   inFolder?: boolean | undefined;
   hasFollowingFolderItem?: boolean | undefined;
   navigationParent?: string | undefined;
   organizations?: ReadonlyArray<readonly [OrganizationId, string]> | undefined;
   currentOrganizationId?: OrganizationId | null | undefined;
-  onMoveToOrganization?: ((organizationId: OrganizationId) => void) | undefined;
-}) {
+  onMoveToOrganization?: ((outlineId: string, organizationId: OrganizationId) => void) | undefined;
+}
+
+function outlinesEqual(left: Outline, right: Outline): boolean {
+  return (
+    left === right ||
+    (left.id === right.id &&
+      left.section === right.section &&
+      left.partial === right.partial &&
+      left.active === right.active &&
+      left.collapsed === right.collapsed &&
+      left.sharedWakeAt === right.sharedWakeAt &&
+      left.group.id === right.group.id &&
+      left.group.name === right.group.name &&
+      left.group.organizationId === right.group.organizationId &&
+      left.members.length === right.members.length &&
+      left.members.every((member, index) => member === right.members[index]))
+  );
+}
+
+function sidebarThreadGroupPropsEqual(
+  left: SidebarThreadGroupProps,
+  right: SidebarThreadGroupProps,
+): boolean {
+  return (
+    outlinesEqual(left.outline, right.outline) &&
+    left.canEdit === right.canEdit &&
+    left.canSettle === right.canSettle &&
+    left.canPin === right.canPin &&
+    left.onPin === right.onPin &&
+    left.draggable === right.draggable &&
+    left.contextDrag === right.contextDrag &&
+    left.onToggle === right.onToggle &&
+    left.onSettle === right.onSettle &&
+    left.timestampFormat === right.timestampFormat &&
+    left.snoozeNow === right.snoozeNow &&
+    left.onSnooze === right.onSnooze &&
+    left.onWake === right.onWake &&
+    left.onEdit === right.onEdit &&
+    left.newThreadDestinations === right.newThreadDestinations &&
+    left.onNewThread === right.onNewThread &&
+    left.nested === right.nested &&
+    left.inFolder === right.inFolder &&
+    left.hasFollowingFolderItem === right.hasFollowingFolderItem &&
+    left.navigationParent === right.navigationParent &&
+    left.currentOrganizationId === right.currentOrganizationId &&
+    left.onMoveToOrganization === right.onMoveToOrganization &&
+    (left.organizations === right.organizations ||
+      (left.organizations !== undefined &&
+        right.organizations !== undefined &&
+        left.organizations.length === right.organizations.length &&
+        left.organizations.every(
+          ([id, name], index) =>
+            id === right.organizations![index]![0] && name === right.organizations![index]![1],
+        )))
+  );
+}
+
+export const SidebarThreadGroup = memo(function SidebarThreadGroup(props: SidebarThreadGroupProps) {
   const gt = useGT();
   const { group, active, collapsed, members, id, section } = props.outline;
   const settled = section === "settled";
@@ -225,7 +282,7 @@ export const SidebarThreadGroup = memo(function SidebarThreadGroup(props: {
   // Right click opens the menu at the pointer; the ⋯ button opens it under the button.
   const [menuPoint, setMenuPoint] = useState<{ x: number; y: number } | null>(null);
   const prepareMenu = () => {
-    setDestinations(props.newThreadDestinations());
+    setDestinations(props.newThreadDestinations(id));
     if (!snoozed)
       setPresets(resolveSnoozePresets(new Date(), props.timestampFormat, environmentId, m));
   };
@@ -308,7 +365,7 @@ export const SidebarThreadGroup = memo(function SidebarThreadGroup(props: {
           (section === "active" || section === "pinned" ? undefined : `shelf:${section}`)
         }
         aria-expanded={!collapsed}
-        onClick={props.onToggle}
+        onClick={() => props.onToggle(id)}
         className={cn(
           // The count ends where the rows' status icons end. A touch screen shows the menu button beside it.
           "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md ps-1.5 pe-2.5 any-pointer-coarse:pe-9 text-left text-sm font-medium outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
@@ -420,7 +477,7 @@ export const SidebarThreadGroup = memo(function SidebarThreadGroup(props: {
                 {destinations.map(({ projectRef, projectLabel, environmentLabel }) => (
                   <MenuItem
                     key={`${projectRef.environmentId}:${projectRef.projectId}`}
-                    onClick={() => props.onNewThread(projectRef)}
+                    onClick={() => props.onNewThread(id, projectRef)}
                   >
                     {projectLabel}
                     {environmentLabel ? <MenuItemDetail>{environmentLabel}</MenuItemDetail> : null}
@@ -433,7 +490,7 @@ export const SidebarThreadGroup = memo(function SidebarThreadGroup(props: {
               disabled={destinations.length === 0}
               onClick={() => {
                 const [destination] = destinations;
-                if (destination) props.onNewThread(destination.projectRef);
+                if (destination) props.onNewThread(id, destination.projectRef);
               }}
             >
               <SquarePenIcon />
@@ -447,12 +504,12 @@ export const SidebarThreadGroup = memo(function SidebarThreadGroup(props: {
               {section === "pinned" ? <T>Unpin group</T> : <T>Pin group</T>}
             </MenuItem>
           ) : null}
-          <MenuItem disabled={!props.canSettle} onClick={props.onSettle}>
+          <MenuItem disabled={!props.canSettle} onClick={() => props.onSettle(id)}>
             {settled ? <Undo2Icon /> : <CircleCheckIcon />}
             {settled ? <T>Reopen group</T> : <T>Settle group</T>}
           </MenuItem>
           {snoozed ? (
-            <MenuItem disabled={!props.canSettle} onClick={props.onWake}>
+            <MenuItem disabled={!props.canSettle} onClick={() => props.onWake(id)}>
               <AlarmClockOffIcon />
               <T>Wake group</T>
             </MenuItem>
@@ -478,7 +535,7 @@ export const SidebarThreadGroup = memo(function SidebarThreadGroup(props: {
                         environmentId,
                         m,
                       );
-                      if (choice) props.onSnooze(choice);
+                      if (choice) props.onSnooze(id, choice);
                     }}
                   >
                     {preset.label}
@@ -489,7 +546,7 @@ export const SidebarThreadGroup = memo(function SidebarThreadGroup(props: {
                 <MenuItem
                   onClick={async () => {
                     const choice = await requestCustomSnooze();
-                    if (choice) props.onSnooze(choice);
+                    if (choice) props.onSnooze(id, choice);
                   }}
                 >
                   <T>Custom…</T>
@@ -508,7 +565,7 @@ export const SidebarThreadGroup = memo(function SidebarThreadGroup(props: {
                 <MenuRadioGroup
                   value={props.currentOrganizationId ?? undefined}
                   onValueChange={(value) => {
-                    if (typeof value === "string") props.onMoveToOrganization?.(value);
+                    if (typeof value === "string") props.onMoveToOrganization?.(id, value);
                   }}
                 >
                   {props.organizations.map(([organizationId, name]) => (
@@ -520,11 +577,11 @@ export const SidebarThreadGroup = memo(function SidebarThreadGroup(props: {
               </MenuSubPopup>
             </MenuSub>
           ) : null}
-          <MenuItem disabled={!props.canEdit} onClick={() => props.onEdit("rename")}>
+          <MenuItem disabled={!props.canEdit} onClick={() => props.onEdit(id, "rename")}>
             <PencilIcon />
             <T>Rename group</T>
           </MenuItem>
-          <MenuItem disabled={!props.canEdit} onClick={() => props.onEdit("dissolve")}>
+          <MenuItem disabled={!props.canEdit} onClick={() => props.onEdit(id, "dissolve")}>
             <UngroupIcon />
             <T>Ungroup threads</T>
           </MenuItem>
@@ -532,4 +589,4 @@ export const SidebarThreadGroup = memo(function SidebarThreadGroup(props: {
       </Menu>
     </li>
   );
-});
+}, sidebarThreadGroupPropsEqual);

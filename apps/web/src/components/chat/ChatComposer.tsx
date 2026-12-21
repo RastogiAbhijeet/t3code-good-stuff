@@ -1317,7 +1317,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const [isComposerFocused, setIsComposerFocused] = useState(false);
   const [composerSubmissionError, setComposerSubmissionError] = useState<string | null>(null);
   const [composerMenuAnchor, setComposerMenuAnchor] = useState<HTMLDivElement | null>(null);
-  const [hasWrappedPrompt, observeWrappedPrompt] = useComposerMultilinePrompt(
+  const hasWrappedPrompt = useComposerMultilinePrompt(
+    composerMenuAnchor,
     isMobileViewport &&
       !forceExpandedOnMobile &&
       !isComposerFocused &&
@@ -4663,14 +4664,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             ) : null}
 
             <div
-              ref={(node) => {
-                setComposerMenuAnchor(node);
-                const stopObserving = observeWrappedPrompt(node);
-                return () => {
-                  setComposerMenuAnchor(null);
-                  stopObserving?.();
-                };
-              }}
+              ref={setComposerMenuAnchor}
               data-chat-composer-body="true"
               className={cn(
                 "relative px-4 pb-2",

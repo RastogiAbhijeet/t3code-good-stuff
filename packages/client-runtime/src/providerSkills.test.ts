@@ -213,6 +213,13 @@ describe("provider workspace snapshot refresh atom", () => {
     vi.useFakeTimers({ now: Date.parse("2026-01-01T00:01:00.000Z") });
     const { registry, atom, run, unmount } = setup(withSnapshot("2026-01-01T00:00:00.000Z"));
     expect(run).not.toHaveBeenCalled();
+    const initialState = registry.get(atom);
+    const listener = vi.fn();
+    const unsubscribe = registry.subscribe(atom, listener);
+    registry.refresh(atom);
+    expect(registry.get(atom)).toBe(initialState);
+    expect(listener).not.toHaveBeenCalled();
+    unsubscribe();
     vi.setSystemTime(Date.parse("2026-01-01T00:05:00.000Z"));
     registry.refresh(atom);
     expect(run).toHaveBeenCalledTimes(1);

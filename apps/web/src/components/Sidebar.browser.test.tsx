@@ -505,6 +505,7 @@ describe("sidebar render isolation", () => {
     __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarWorkingShelfEnabled: false });
 
     const activeProject = project("active");
+    const otherProject = project("other");
     const threads = ["aa", "ba", "ca", "da"].map((activeOrderKey, index) => ({
       ...threadShell(activeProject.id, index),
       activeOrderKey,
@@ -520,14 +521,17 @@ describe("sidebar render isolation", () => {
 
     const settle = vi.fn().mockResolvedValue(AsyncResult.success(undefined));
     vi.mocked(useNowMinute).mockReturnValue("2026-01-01T00:00");
-    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useProjects).mockReturnValue([activeProject, otherProject]);
     vi.mocked(useQuietThreadShells).mockReturnValue(threads);
     vi.mocked(useThreadRouteTarget).mockReset();
     vi.mocked(useServerConfigs).mockReturnValue(
       new Map([
         [
           activeProject.environmentId,
-          { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig,
+          {
+            environment: { capabilities: {} },
+            settings: DEFAULT_SERVER_SETTINGS,
+          } as unknown as EnvironmentServerConfig,
         ],
       ]),
     );
@@ -564,6 +568,7 @@ describe("sidebar render isolation", () => {
       disableGlobalCatchBoundary: true,
     });
     vi.mocked(useThreadRunningTerminalIds).mockClear();
+    vi.mocked(projectFaviconUrlAtom).mockClear();
     await using screen = await render(
       <I18nProvider>
         <RouterProvider router={router} />
@@ -579,13 +584,23 @@ describe("sidebar render isolation", () => {
       vi.mocked(useThreadRunningTerminalIds).mock.calls.filter(([ref]) => {
         return ref.threadId === threads[2]!.id || ref.threadId === threads[3]!.id;
       }).length;
+    const unaffectedFolderRenders = () =>
+      vi
+        .mocked(projectFaviconUrlAtom)
+        .mock.calls.filter(([target]) => target.cwd === otherProject.workspaceRoot).length;
     await expect.element(row(0)).toHaveAttribute("aria-current", "page");
     const beforeSwitch = unaffectedRowRenders();
+    const beforeSwitchFolders = unaffectedFolderRenders();
     expect(beforeSwitch).toBeGreaterThan(0);
+    expect(beforeSwitchFolders).toBeGreaterThan(0);
 
     await userEvent.click(screen.getByText("Thread 1", { exact: true }));
     await expect.element(row(1)).toHaveAttribute("aria-current", "page");
     expect(unaffectedRowRenders() - beforeSwitch, "unaffected row renders").toBe(0);
+    expect(
+      unaffectedFolderRenders() - beforeSwitchFolders,
+      "unaffected project folder renders",
+    ).toBe(0);
 
     const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
     await userEvent.click(screen.getByText("Thread 3", { exact: true }), { modifiers: [modifier] });

@@ -1,5 +1,10 @@
-import { describe, expect, it } from "vite-plus/test";
-import { createComposerTypingGuardState, updateComposerTypingGuard } from "./composerTypingGuard";
+import { describe, expect, it, vi } from "vite-plus/test";
+import {
+  COMPOSER_TYPING_IDLE_MS,
+  createComposerTypingGuardState,
+  createComposerTypingGuardStore,
+  updateComposerTypingGuard,
+} from "./composerTypingGuard";
 
 function typing() {
   return updateComposerTypingGuard(
@@ -29,5 +34,35 @@ describe("composer typing guard", () => {
       now: 2200,
     });
     expect([...state.held]).toEqual(["new-question"]);
+  });
+
+  it("emits no subscriber updates while typing without held requests and holds an arriving request on its first read", () => {
+    using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
+    let now = 1_000;
+    vi.useFakeTimers({ now });
+    const store = createComposerTypingGuardStore(() => now);
+    const listener = vi.fn();
+    using _sub = { [Symbol.dispose]: store.subscribe(listener) };
+
+    expect([...store.readHeld("draft-1", "[]")]).toEqual([]);
+    store.onFocus();
+    now = 1_050;
+    store.onDraftChange();
+    now = 1_100;
+    store.onDraftChange();
+    expect(listener).not.toHaveBeenCalled();
+
+    // A request arriving mid-keystroke is already held synchronously on its first render read.
+    now = 1_150;
+    const held = store.readHeld("draft-1", '["approval-1"]');
+    expect([...held]).toEqual(["approval-1"]);
+    expect(store.readHeld("draft-1", '["approval-1"]')).toBe(held);
+    expect(listener).not.toHaveBeenCalled();
+
+    // Idle expiry notifies once and releases the held set.
+    now += COMPOSER_TYPING_IDLE_MS;
+    vi.advanceTimersByTime(COMPOSER_TYPING_IDLE_MS);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect([...store.readHeld("draft-1", '["approval-1"]')]).toEqual([]);
   });
 });
