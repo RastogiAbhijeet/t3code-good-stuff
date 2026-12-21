@@ -7,7 +7,7 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import * as Schema from "effect/Schema";
-import { useLayoutEffect, useState } from "react";
+import { memo, useLayoutEffect, useState } from "react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import {
   pickSnoozePreset,
@@ -182,7 +182,7 @@ export function useSidebarOutlines(input: {
   };
 }
 
-export function SidebarThreadGroup(props: {
+export const SidebarThreadGroup = memo(function SidebarThreadGroup(props: {
   outline: Outline;
   canEdit: boolean;
   canSettle: boolean;
@@ -532,4 +532,4 @@ export function SidebarThreadGroup(props: {
       </Menu>
     </li>
   );
-}
+});

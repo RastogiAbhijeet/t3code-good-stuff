@@ -1322,6 +1322,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       organizationNames.set(project.organizationId, gt`Organization`);
     }
   }
+  const organizationEntries = Array.from(organizationNames.entries());
   const activeOrganization =
     organizationScope !== null && organizationNames.has(organizationScope)
       ? organizationScope
@@ -1334,17 +1335,41 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
   const scopedProjectGroups =
     activeOrganization !== null ? organizationGroups : revealWidensScope ? [] : chosenProjectGroups;
-  const selectOrganization = (id: OrganizationId) => {
+  const selectOrganization = useStableCallback((id: OrganizationId) => {
     setProjectScopeKeys([]);
     setOrganizationScope(id);
     setCollapsedOrganizations(
       (current) => new Set([...current].filter((collapsed) => collapsed !== id)),
     );
-  };
-  const startOrganizationProject = (id: OrganizationId) => {
+  });
+  const toggleOrganization = useStableCallback((id: OrganizationId) => {
+    setCollapsedOrganizations((current) => {
+      const next = new Set(current);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  });
+  const hideOrganization = useStableCallback((id: OrganizationId) => {
+    setOrganizationHidden(id, true);
+    if (activeOrganization === id) setOrganizationScope(null);
+    const hiddenProjectKeys = new Set(
+      projectGroups
+        .filter((group) => (group.organizationId ?? DEFAULT_ORGANIZATION_ID) === id)
+        .map((group) => group.projectKey),
+    );
+    setProjectScopeKeys(projectScopeKeys.filter((key) => !hiddenProjectKeys.has(key)));
+  });
+  const startOrganizationProject = useStableCallback((id: OrganizationId) => {
     const target = organizationTargets.get(id);
     if (target) setOrganizationDialog({ ...target, mode: "project" });
-  };
+  });
+  const openOrganizationSettings = useStableCallback((id: OrganizationId) => {
+    const target = organizationTargets.get(id);
+    if (target) setOrganizationDialog(target);
+  });
+  const selectProjectFolder = useStableCallback((group: SidebarProjectSnapshot) => {
+    setProjectScopeKeys([group.projectKey]);
+  });
   const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
   const scopedProjectKeys =
     activeOrganization !== null
@@ -4090,7 +4115,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         onDraftContextMenu={handleDraftContextMenu}
                       />,
                     ];
-                    const organizationEntries = Array.from(organizationNames.entries());
                     const moveThreadGroupToOrganization = (
                       group: ThreadGroup,
                       organizationId: OrganizationId,
@@ -4354,36 +4378,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             items.push(
                               <SidebarOrganizationHeader
                                 key={`organization:${id}`}
+                                organizationId={id}
                                 name={name}
                                 collapsed={collapsed}
                                 selected={activeOrganization === id}
-                                onHide={() => {
-                                  setOrganizationHidden(id, true);
-                                  if (activeOrganization === id) setOrganizationScope(null);
-                                  const hiddenProjectKeys = new Set(
-                                    projectGroups
-                                      .filter(
-                                        (group) =>
-                                          (group.organizationId ?? DEFAULT_ORGANIZATION_ID) === id,
-                                      )
-                                      .map((group) => group.projectKey),
-                                  );
-                                  setProjectScopeKeys(
-                                    projectScopeKeys.filter((key) => !hiddenProjectKeys.has(key)),
-                                  );
-                                }}
-                                onSelect={() => selectOrganization(id)}
-                                onToggle={() =>
-                                  setCollapsedOrganizations((current) => {
-                                    const next = new Set(current);
-                                    if (!next.delete(id)) next.add(id);
-                                    return next;
-                                  })
-                                }
-                                onNewChat={target ? () => startOrganizationProject(id) : undefined}
-                                onSettings={
-                                  target ? () => setOrganizationDialog(target) : undefined
-                                }
+                                onHide={hideOrganization}
+                                onSelect={selectOrganization}
+                                onToggle={toggleOrganization}
+                                onNewChat={target ? startOrganizationProject : undefined}
+                                onSettings={target ? openOrganizationSettings : undefined}
                               />,
                             );
                           if (collapsed) continue;
@@ -4434,9 +4437,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 hiddenThreads={folderHiddenThreads}
                                 onToggle={toggleProjectFolder}
                                 onSelect={
-                                  organizationNavigationEnabled
-                                    ? () => setProjectScopeKeys([folder.group.projectKey])
-                                    : undefined
+                                  organizationNavigationEnabled ? selectProjectFolder : undefined
                                 }
                                 selected={projectScopeKeys.includes(folder.group.projectKey)}
                                 nested={organizationNavigationEnabled}

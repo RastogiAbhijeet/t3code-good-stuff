@@ -167,6 +167,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     }
     return result as ReturnType<DesktopBridge["getLocalEnvironmentBootstraps"]>;
   },
+  listLocalEnvironmentBootstraps: () =>
+    ipcRenderer.invoke(IpcChannels.LIST_LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANNEL),
   getLocalEnvironmentBearerToken: () =>
     ipcRenderer.invoke(IpcChannels.GET_LOCAL_ENVIRONMENT_BEARER_TOKEN_CHANNEL),
   getLocalEnvironmentEnabled: () => {

@@ -1,5 +1,7 @@
+import type { OrganizationId } from "@t3tools/contracts";
 import { ChevronDownIcon, EyeIcon, PlusIcon, SettingsIcon } from "lucide-react";
 import { useGT } from "gt-react";
+import { memo } from "react";
 
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
@@ -10,18 +12,19 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
  * An organization in the sidebar, drawn like the Working and Settled shelf headers. The label
  * selects the organization; only the chevron expands or collapses it.
  */
-export function SidebarOrganizationHeader(props: {
+export const SidebarOrganizationHeader = memo(function SidebarOrganizationHeader(props: {
+  organizationId: OrganizationId;
   name: string;
   collapsed: boolean;
   selected: boolean;
-  onSelect: () => void;
-  onToggle: () => void;
-  onHide: () => void;
-  onNewChat?: (() => void) | undefined;
-  onSettings?: (() => void) | undefined;
+  onSelect: (id: OrganizationId) => void;
+  onToggle: (id: OrganizationId) => void;
+  onHide: (id: OrganizationId) => void;
+  onNewChat?: ((id: OrganizationId) => void) | undefined;
+  onSettings?: ((id: OrganizationId) => void) | undefined;
 }) {
   const gt = useGT();
-  const { name, collapsed, selected } = props;
+  const { organizationId, name, collapsed, selected } = props;
   return (
     <li
       data-testid="sidebar-organization"
@@ -30,7 +33,7 @@ export function SidebarOrganizationHeader(props: {
       <button
         type="button"
         aria-pressed={selected}
-        onClick={props.onSelect}
+        onClick={() => props.onSelect(organizationId)}
         className={cn(
           "flex h-8 w-full cursor-pointer items-center gap-2 rounded-md ps-2 pe-7 text-left text-xs font-medium text-sidebar-muted-foreground hover:text-sidebar-foreground/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 aria-pressed:text-sidebar-foreground",
           "group-hover/organization:pe-24 group-has-[[data-organization-action]:focus]/organization:pe-24 pointer-coarse:pe-24",
@@ -55,7 +58,7 @@ export function SidebarOrganizationHeader(props: {
               size="icon-xs"
               variant="ghost-muted"
               aria-label={gt`Hide ${{ name }} from sidebar`}
-              onClick={props.onHide}
+              onClick={() => props.onHide(organizationId)}
             />
           }
           label={gt`Hide ${{ name }} from sidebar`}
@@ -70,7 +73,7 @@ export function SidebarOrganizationHeader(props: {
                 size="icon-xs"
                 variant="ghost-muted"
                 aria-label={gt`New chat in ${{ name }}`}
-                onClick={props.onNewChat}
+                onClick={() => props.onNewChat?.(organizationId)}
               />
             }
             label={gt`New chat in ${{ name }}`}
@@ -86,7 +89,7 @@ export function SidebarOrganizationHeader(props: {
                 size="icon-xs"
                 variant="ghost-muted"
                 aria-label={gt`Settings for ${{ name }}`}
-                onClick={props.onSettings}
+                onClick={() => props.onSettings?.(organizationId)}
               />
             }
             label={gt`Settings for ${{ name }}`}
@@ -101,7 +104,7 @@ export function SidebarOrganizationHeader(props: {
         className="absolute inset-y-0 right-0 my-auto"
         aria-expanded={!collapsed}
         aria-label={collapsed ? gt`Expand ${{ name }}` : gt`Collapse ${{ name }}`}
-        onClick={props.onToggle}
+        onClick={() => props.onToggle(organizationId)}
       >
         <ChevronDownIcon
           aria-hidden
@@ -110,4 +113,4 @@ export function SidebarOrganizationHeader(props: {
       </Button>
     </li>
   );
-}
+});

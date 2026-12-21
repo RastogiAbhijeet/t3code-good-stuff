@@ -214,8 +214,19 @@ function serializeComposerDraftState(value: StorageValue<ComposerPersistState>):
   }
   const local = partializeComposerDraftStoreState(value.state.capturedState);
   const baseline = composerDraftLastWrite?.local ?? composerDraftLoadedState;
-  const stored = baseline ? readStoredComposerDraftState() : null;
-  const merged = stored && baseline ? mergeComposerDraftStates(stored, local, baseline) : local;
+  // Single-tab fast path: if storage still holds our exact last write and it had no other-tab
+  // entries merged in, skip deep Equal.equals diffing across every draft.
+  let merged: PersistedComposerDraftStoreState;
+  if (
+    composerDraftLastWrite !== null &&
+    composerDraftLastWrite.merged === composerDraftLastWrite.local &&
+    readStoredComposerDraftState() === composerDraftLastWrite.merged
+  ) {
+    merged = local;
+  } else {
+    const stored = baseline ? readStoredComposerDraftState() : null;
+    merged = stored && baseline ? mergeComposerDraftStates(stored, local, baseline) : local;
+  }
   const text = JSON.stringify({ state: merged, version: value.version });
   composerDraftPendingWrite = { text, local, merged };
   return text;
