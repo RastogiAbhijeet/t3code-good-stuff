@@ -37,7 +37,9 @@ export type DesktopSecondaryBootstrapsRead =
     };
 
 export interface DesktopSecondaryBootstrapsReader {
-  readonly readResult: () => DesktopSecondaryBootstrapsRead;
+  readonly readResult: (
+    bootstraps?: ReadonlyArray<DesktopEnvironmentBootstrap>,
+  ) => DesktopSecondaryBootstrapsRead;
   readonly readSnapshot: () => ReadonlyArray<DesktopEnvironmentBootstrap>;
 }
 
@@ -47,34 +49,43 @@ export function createDesktopSecondaryBootstrapsReader(
 ): DesktopSecondaryBootstrapsReader {
   let snapshot: ReadonlyArray<DesktopEnvironmentBootstrap> = [];
 
-  const readResult = (): DesktopSecondaryBootstrapsRead => {
+  const applyBootstraps = (
+    raw: ReadonlyArray<DesktopEnvironmentBootstrap>,
+  ): DesktopSecondaryBootstrapsRead => {
+    const next = raw.filter((entry) => entry.id !== PRIMARY_LOCAL_ENVIRONMENT_ID);
+    if (
+      next.length !== snapshot.length ||
+      next.some((entry, index) => {
+        const previous = snapshot[index];
+        return (
+          previous === undefined ||
+          entry.id !== previous.id ||
+          entry.label !== previous.label ||
+          entry.runningDistro !== previous.runningDistro ||
+          entry.httpBaseUrl !== previous.httpBaseUrl ||
+          entry.wsBaseUrl !== previous.wsBaseUrl ||
+          entry.bootstrapToken !== previous.bootstrapToken
+        );
+      })
+    ) {
+      snapshot = next;
+    }
+    return { _tag: "Success", bootstraps: snapshot };
+  };
+
+  const readResult = (
+    bootstraps?: ReadonlyArray<DesktopEnvironmentBootstrap>,
+  ): DesktopSecondaryBootstrapsRead => {
+    if (bootstraps !== undefined) {
+      return applyBootstraps(bootstraps);
+    }
     const bridge = resolveBridge();
     if (bridge === undefined) {
       if (snapshot.length > 0) snapshot = [];
       return { _tag: "Success", bootstraps: snapshot };
     }
     try {
-      const next = bridge
-        .getLocalEnvironmentBootstraps()
-        .filter((entry) => entry.id !== PRIMARY_LOCAL_ENVIRONMENT_ID);
-      if (
-        next.length !== snapshot.length ||
-        next.some((entry, index) => {
-          const previous = snapshot[index];
-          return (
-            previous === undefined ||
-            entry.id !== previous.id ||
-            entry.label !== previous.label ||
-            entry.runningDistro !== previous.runningDistro ||
-            entry.httpBaseUrl !== previous.httpBaseUrl ||
-            entry.wsBaseUrl !== previous.wsBaseUrl ||
-            entry.bootstrapToken !== previous.bootstrapToken
-          );
-        })
-      ) {
-        snapshot = next;
-      }
-      return { _tag: "Success", bootstraps: snapshot };
+      return applyBootstraps(bridge.getLocalEnvironmentBootstraps());
     } catch (cause) {
       return { _tag: "Failure", cause };
     }
@@ -93,8 +104,10 @@ const desktopSecondaryBootstrapsReader = createDesktopSecondaryBootstrapsReader(
   () => window.desktopBridge,
 );
 
-export function readDesktopSecondaryBootstrapsResult(): DesktopSecondaryBootstrapsRead {
-  return desktopSecondaryBootstrapsReader.readResult();
+export function readDesktopSecondaryBootstrapsResult(
+  bootstraps?: ReadonlyArray<DesktopEnvironmentBootstrap>,
+): DesktopSecondaryBootstrapsRead {
+  return desktopSecondaryBootstrapsReader.readResult(bootstraps);
 }
 
 export function readDesktopSecondaryBootstraps(): ReadonlyArray<DesktopEnvironmentBootstrap> {

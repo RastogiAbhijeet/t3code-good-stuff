@@ -238,8 +238,13 @@ function resolveWindowOriginPrimaryTarget(): PrimaryEnvironmentTarget {
   };
 }
 
-function resolveDesktopPrimaryTarget(): PrimaryEnvironmentTarget | null {
-  const desktopBootstrap = getDesktopLocalEnvironmentBootstrap();
+function resolveDesktopPrimaryTarget(
+  bootstraps?: ReadonlyArray<DesktopEnvironmentBootstrap>,
+): PrimaryEnvironmentTarget | null {
+  const desktopBootstrap =
+    bootstraps !== undefined
+      ? (bootstraps.find((entry) => entry.id === PRIMARY_LOCAL_ENVIRONMENT_ID) ?? null)
+      : getDesktopLocalEnvironmentBootstrap();
   if (!desktopBootstrap) {
     return null;
   }
@@ -292,12 +297,14 @@ export function resolvePrimaryEnvironmentHttpUrl(
 }
 
 /** Null only for desktop with its local environment disabled; other hosts fall back to page origin. */
-export function readPrimaryEnvironmentTarget(): PrimaryEnvironmentTarget | null {
+export function readPrimaryEnvironmentTarget(
+  bootstraps?: ReadonlyArray<DesktopEnvironmentBootstrap>,
+): PrimaryEnvironmentTarget | null {
   if (isLocalEnvironmentDisabled()) {
     return null;
   }
   return (
-    resolveDesktopPrimaryTarget() ??
+    resolveDesktopPrimaryTarget(bootstraps) ??
     resolveConfiguredPrimaryTarget() ??
     resolveWindowOriginPrimaryTarget()
   );

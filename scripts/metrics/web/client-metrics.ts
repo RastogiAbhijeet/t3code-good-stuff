@@ -1455,12 +1455,20 @@ const measurePass = Effect.fn("clientMetrics.measurePass")(function* (options: M
   const needed = [...new Set<ThreadName>(["hub", ...cases.map(threadOf)])];
   const missingFrom = (rows: ReadonlyArray<string>) =>
     needed.filter((name) => !rows.includes(rowKeyOf(seeded, name)));
-  // Working and older settled threads sit in shelves; each is opened only if a case hides there.
+  // Working and older settled threads sit in shelves; project folders fold overflow behind `:more`.
   for (const shelf of ["shelf:working", "shelf:settled"]) {
     const rows = yield* listRows;
     if (missingFrom(rows).length === 0 || !rows.includes(shelf)) continue;
     yield* browserPromise(`open ${shelf}`, async () => {
       await page.locator(`[data-sidebar-row="${shelf}"]`).first().click();
+      await page.waitForTimeout(1_000);
+    });
+  }
+  for (const row of yield* listRows) {
+    if (!row.endsWith(":more")) continue;
+    if (missingFrom(yield* listRows).length === 0) break;
+    yield* browserPromise(`open ${row}`, async () => {
+      await page.locator(`[data-sidebar-row="${row}"]`).first().click();
       await page.waitForTimeout(1_000);
     });
   }

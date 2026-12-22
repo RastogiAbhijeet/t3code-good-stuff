@@ -1,11 +1,12 @@
 import type { OrganizationId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { EyeIcon, EyeOffIcon } from "lucide-react";
+import { memo } from "react";
 
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 
-export function SidebarHiddenOrganizations({
+export const SidebarHiddenOrganizations = memo(function SidebarHiddenOrganizations({
   organizations,
   hiddenIds,
   onShow,
@@ -35,4 +36,4 @@ export function SidebarHiddenOrganizations({
       </Menu>
     </li>
   );
-}
+});

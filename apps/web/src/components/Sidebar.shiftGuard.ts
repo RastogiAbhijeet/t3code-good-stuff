@@ -25,7 +25,8 @@ function readTops(list: HTMLElement) {
   // Include list.offsetTop so hiding the empty state above the list keeps bottom-aligned rows invariant.
   const listTop = list.offsetTop;
   for (const child of list.children) {
-    if (child instanceof HTMLElement) tops.set(child, listTop + child.offsetTop);
+    // Skip inert fade-out clones from Sidebar.motion so removed clones are not retained in `tops`.
+    if (child instanceof HTMLElement && !child.inert) tops.set(child, listTop + child.offsetTop);
   }
   return tops;
 }

@@ -723,7 +723,32 @@ const layerPlatformConnectionSource = Layer.effect(
       const next = new Map<string, CachedPlatformRegistration>();
       const registrations: Array<PlatformConnectionRegistration> = [];
 
-      const primaryTopologyRead = readPrimaryEnvironmentTargetResult();
+      // Prefer async IPC so the 3s topology poll never blocks the renderer main thread with sendSync.
+      const listBootstraps = window.desktopBridge?.listLocalEnvironmentBootstraps;
+      let asyncBootstraps:
+        | {
+            readonly _tag: "Success";
+            readonly bootstraps: ReadonlyArray<DesktopEnvironmentBootstrap>;
+          }
+        | { readonly _tag: "Failure"; readonly cause: unknown }
+        | undefined;
+      if (typeof listBootstraps === "function") {
+        asyncBootstraps = yield* Effect.promise(() =>
+          listBootstraps().then(
+            (bootstraps) => ({ _tag: "Success" as const, bootstraps }),
+            (cause: unknown) => ({ _tag: "Failure" as const, cause }),
+          ),
+        );
+      }
+
+      const primaryTopologyRead: PrimaryEnvironmentTargetRead =
+        asyncBootstraps === undefined
+          ? readPrimaryEnvironmentTargetResult()
+          : asyncBootstraps._tag === "Failure"
+            ? { _tag: "Failure", cause: asyncBootstraps.cause }
+            : readPrimaryEnvironmentTargetResult(() =>
+                readPrimaryEnvironmentTarget(asyncBootstraps.bootstraps),
+              );
       const retainedPrimary = primaryRegistrationToRetainAfterTopologyRead(
         previous,
         primaryTopologyRead,
@@ -762,7 +787,12 @@ const layerPlatformConnectionSource = Layer.effect(
         }
       }
 
-      const topologyRead = readDesktopSecondaryBootstrapsResult();
+      const topologyRead: DesktopSecondaryBootstrapsRead =
+        asyncBootstraps === undefined
+          ? readDesktopSecondaryBootstrapsResult()
+          : asyncBootstraps._tag === "Failure"
+            ? { _tag: "Failure", cause: asyncBootstraps.cause }
+            : readDesktopSecondaryBootstrapsResult(asyncBootstraps.bootstraps);
       for (const [id, cached] of secondaryRegistrationsToRetainAfterTopologyRead(
         previous,
         topologyRead,

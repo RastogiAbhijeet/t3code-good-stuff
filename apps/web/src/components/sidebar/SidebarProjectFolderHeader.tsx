@@ -44,7 +44,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   group: SidebarProjectSnapshot;
   collapsed: boolean;
   hiddenThreads: readonly EnvironmentThreadShell[];
-  onSelect?: (() => void) | undefined;
+  onSelect?: ((group: SidebarProjectSnapshot) => void) | undefined;
   selected?: boolean;
   nested?: boolean;
   onToggle: (group: SidebarProjectSnapshot) => void;
@@ -59,21 +59,21 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   const m = useMessages();
   const { group, collapsed, hiddenThreads } = props;
   const rowId = sidebarFolderRowId(group.projectKey);
-  const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
-  const hasHiddenThreads = hiddenThreads.length > 0;
-  const dot = hasHiddenThreads
-    ? resolveSidebarFolderDot(
-        hiddenThreads.map((thread) => ({
-          ...thread,
-          lastVisitedAt: resolveThreadLastVisitedAt(
-            thread.lastVisitedAt,
-            localLastVisitedAtById[
-              scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))
-            ],
-          ),
-        })),
-      )
-    : null;
+  const dot = useUiStateStore((state) =>
+    hiddenThreads.length > 0
+      ? resolveSidebarFolderDot(
+          hiddenThreads.map((thread) => ({
+            ...thread,
+            lastVisitedAt: resolveThreadLastVisitedAt(
+              thread.lastVisitedAt,
+              state.threadLastVisitedAtById[
+                scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))
+              ],
+            ),
+          })),
+        )
+      : null,
+  );
   const hasCount = collapsed && hiddenThreads.length > 0;
   return (
     <li
@@ -89,7 +89,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         data-project-folder={group.projectKey}
         aria-expanded={props.onSelect ? undefined : !collapsed}
         aria-pressed={props.selected}
-        onClick={props.onSelect ?? (() => props.onToggle(group))}
+        onClick={() => (props.onSelect ? props.onSelect(group) : props.onToggle(group))}
         onContextMenu={(event) => {
           event.preventDefault();
           props.onContextMenu(

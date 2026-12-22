@@ -1322,6 +1322,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       organizationNames.set(project.organizationId, gt`Organization`);
     }
   }
+  const organizationEntries = Array.from(organizationNames.entries());
   const activeOrganization =
     organizationScope !== null && organizationNames.has(organizationScope)
       ? organizationScope
@@ -1334,17 +1335,44 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
   const scopedProjectGroups =
     activeOrganization !== null ? organizationGroups : revealWidensScope ? [] : chosenProjectGroups;
-  const selectOrganization = (id: OrganizationId) => {
+  const selectOrganization = useStableCallback((id: OrganizationId) => {
     setProjectScopeKeys([]);
     setOrganizationScope(id);
     setCollapsedOrganizations(
       (current) => new Set([...current].filter((collapsed) => collapsed !== id)),
     );
-  };
-  const startOrganizationProject = (id: OrganizationId) => {
+  });
+  const toggleOrganization = useStableCallback((id: OrganizationId) => {
+    setCollapsedOrganizations((current) => {
+      const next = new Set(current);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  });
+  const hideOrganization = useStableCallback((id: OrganizationId) => {
+    setOrganizationHidden(id, true);
+    if (activeOrganization === id) setOrganizationScope(null);
+    const hiddenProjectKeys = new Set(
+      projectGroups
+        .filter((group) => (group.organizationId ?? DEFAULT_ORGANIZATION_ID) === id)
+        .map((group) => group.projectKey),
+    );
+    setProjectScopeKeys(projectScopeKeys.filter((key) => !hiddenProjectKeys.has(key)));
+  });
+  const showOrganization = useStableCallback((id: OrganizationId) => {
+    setOrganizationHidden(id, false);
+  });
+  const startOrganizationProject = useStableCallback((id: OrganizationId) => {
     const target = organizationTargets.get(id);
     if (target) setOrganizationDialog({ ...target, mode: "project" });
-  };
+  });
+  const openOrganizationSettings = useStableCallback((id: OrganizationId) => {
+    const target = organizationTargets.get(id);
+    if (target) setOrganizationDialog(target);
+  });
+  const selectProjectFolder = useStableCallback((group: SidebarProjectSnapshot) => {
+    setProjectScopeKeys([group.projectKey]);
+  });
   const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
   const scopedProjectKeys =
     activeOrganization !== null
@@ -3660,6 +3688,89 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const dialog =
     organizationDialog ??
     (requestedTarget ? { ...requestedTarget, mode: "project" as const } : null);
+  const moveThreadGroupToOrganization = useStableCallback(
+    (outlineId: string, organizationId: OrganizationId) => {
+      const outline = groupOutlines.get(outlineId);
+      if (!outline) return;
+      const members = threads.filter((t) => t.group?.id === outline.group.id);
+      if (!checkThreadOperations(members)) return;
+      void setThreadGroups(
+        members.map((thread) => ({
+          thread,
+          group: { ...outline.group, organizationId },
+        })),
+      );
+    },
+  );
+  const snoozeThreadGroup = useStableCallback(
+    (outlineId: string, choice: Pick<SnoozePreset, "snoozedUntil">) => {
+      const outline = groupOutlines.get(outlineId);
+      if (!outline) return;
+      void snoozeThreads(outline.members, choice);
+    },
+  );
+  const wakeThreadGroup = useStableCallback((outlineId: string) => {
+    const outline = groupOutlines.get(outlineId);
+    if (!outline || !checkThreadOperations(outline.members, true)) return;
+    for (const member of outline.members)
+      attemptUnsnooze(scopeThreadRef(member.environmentId, member.id));
+  });
+  const toggleThreadGroup = useStableCallback((outlineId: string) => {
+    const outline = groupOutlines.get(outlineId);
+    if (!outline) return;
+    toggleGroup(outline.section, outline.group.id);
+  });
+  const settleThreadGroup = useStableCallback((outlineId: string) => {
+    const outline = groupOutlines.get(outlineId);
+    if (!outline || !checkThreadOperations(outline.members, true)) return;
+    if (outline.section === "settled") {
+      for (const member of outline.members)
+        attemptUnsettle(scopeThreadRef(member.environmentId, member.id));
+    } else {
+      settleThreads(outline.members.map(threadShellKey));
+    }
+  });
+  const readThreadGroupDestinations = useStableCallback((outlineId: string) => {
+    const outline = groupOutlines.get(outlineId);
+    if (!outline) return [];
+    return threadGroupDestinations({
+      members: threads.filter((t) => t.group?.id === outline.group.id && t.archivedAt === null),
+      projectLabel: (projectRef) => {
+        const key = `${projectRef.environmentId}:${projectRef.projectId}` as const;
+        const project = projectByKey.get(key);
+        return project &&
+          project.archivedAt == null &&
+          connectedEnvironmentIds.includes(projectRef.environmentId) &&
+          readEnvironmentThreadGroupsEnabled(projectRef.environmentId) &&
+          readEnvironmentScope(projectRef.environmentId, AuthOrchestrationOperateScope)
+          ? (projectDisplayNameByKey.get(key) ?? project.title)
+          : null;
+      },
+      environmentLabel: (environmentId) => environmentLabelById.get(environmentId) ?? null,
+    });
+  });
+  const startNewThreadInGroup = useStableCallback(
+    (outlineId: string, projectRef: ScopedProjectRef) => {
+      const outline = groupOutlines.get(outlineId);
+      if (!outline) return;
+      if (isMobile) setOpenMobile(false);
+      void handleNewThread(projectRef, { group: outline.group });
+    },
+  );
+  const editThreadGroup = useStableCallback((outlineId: string, kind: "rename" | "dissolve") => {
+    const outline = groupOutlines.get(outlineId);
+    if (!outline) return;
+    const members = threads.filter(
+      (t) => t.group?.id === outline.group.id && t.archivedAt === null,
+    );
+    if (checkThreadOperations(members)) {
+      openThreadGroupDialog({
+        kind,
+        group: outline.group,
+        threads: members,
+      });
+    }
+  });
   return (
     <SidebarFolderDrop>
       <SidebarChromeHeader isElectron={isElectron} />
@@ -4090,20 +4201,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         onDraftContextMenu={handleDraftContextMenu}
                       />,
                     ];
-                    const organizationEntries = Array.from(organizationNames.entries());
-                    const moveThreadGroupToOrganization = (
-                      group: ThreadGroup,
-                      organizationId: OrganizationId,
-                    ) => {
-                      const members = threads.filter((t) => t.group?.id === group.id);
-                      if (!checkThreadOperations(members)) return;
-                      void setThreadGroups(
-                        members.map((thread) => ({
-                          thread,
-                          group: { ...group, organizationId },
-                        })),
-                      );
-                    };
                     const renderThreadGroupItem = (
                       outline: NonNullable<ReturnType<typeof groupOutlines.get>>,
                       options?: {
@@ -4131,10 +4228,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           organizations={canMoveOrganization ? organizationEntries : undefined}
                           currentOrganizationId={options?.currentOrganizationId ?? null}
                           onMoveToOrganization={
-                            canMoveOrganization
-                              ? (organizationId) =>
-                                  moveThreadGroupToOrganization(outline.group, organizationId)
-                              : undefined
+                            canMoveOrganization ? moveThreadGroupToOrganization : undefined
                           }
                           canEdit={canOperateThreads(outline.members)}
                           canSettle={canOperateThreads(outline.members, true)}
@@ -4151,61 +4245,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           }
                           timestampFormat={timestampFormat}
                           snoozeNow={snoozeNow}
-                          onSnooze={(choice) => void snoozeThreads(outline.members, choice)}
-                          onWake={() => {
-                            if (!checkThreadOperations(outline.members, true)) return;
-                            for (const member of outline.members)
-                              attemptUnsnooze(scopeThreadRef(member.environmentId, member.id));
-                          }}
-                          onToggle={() => toggleGroup(outline.section, outline.group.id)}
-                          onSettle={() => {
-                            if (!checkThreadOperations(outline.members, true)) return;
-                            if (outline.section === "settled") {
-                              for (const member of outline.members)
-                                attemptUnsettle(scopeThreadRef(member.environmentId, member.id));
-                            } else {
-                              settleThreads(outline.members.map(threadShellKey));
-                            }
-                          }}
-                          newThreadDestinations={() =>
-                            threadGroupDestinations({
-                              members: threads.filter(
-                                (t) => t.group?.id === outline.group.id && t.archivedAt === null,
-                              ),
-                              projectLabel: (projectRef) => {
-                                const key =
-                                  `${projectRef.environmentId}:${projectRef.projectId}` as const;
-                                const project = projectByKey.get(key);
-                                return project &&
-                                  project.archivedAt == null &&
-                                  connectedEnvironmentIds.includes(projectRef.environmentId) &&
-                                  readEnvironmentThreadGroupsEnabled(projectRef.environmentId) &&
-                                  readEnvironmentScope(
-                                    projectRef.environmentId,
-                                    AuthOrchestrationOperateScope,
-                                  )
-                                  ? (projectDisplayNameByKey.get(key) ?? project.title)
-                                  : null;
-                              },
-                              environmentLabel: (environmentId) =>
-                                environmentLabelById.get(environmentId) ?? null,
-                            })
-                          }
-                          onNewThread={(projectRef) => {
-                            if (isMobile) setOpenMobile(false);
-                            void handleNewThread(projectRef, { group: outline.group });
-                          }}
-                          onEdit={(kind) => {
-                            const members = threads.filter(
-                              (t) => t.group?.id === outline.group.id && t.archivedAt === null,
-                            );
-                            if (checkThreadOperations(members))
-                              openThreadGroupDialog({
-                                kind,
-                                group: outline.group,
-                                threads: members,
-                              });
-                          }}
+                          onSnooze={snoozeThreadGroup}
+                          onWake={wakeThreadGroup}
+                          onToggle={toggleThreadGroup}
+                          onSettle={settleThreadGroup}
+                          newThreadDestinations={readThreadGroupDestinations}
+                          onNewThread={startNewThreadInGroup}
+                          onEdit={editThreadGroup}
                         />
                       );
                     };
@@ -4341,7 +4387,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               key="hidden-organizations"
                               organizations={organizationNames}
                               hiddenIds={hiddenOrganizationIds}
-                              onShow={(id) => setOrganizationHidden(id, false)}
+                              onShow={showOrganization}
                             />,
                           );
                         }
@@ -4354,36 +4400,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             items.push(
                               <SidebarOrganizationHeader
                                 key={`organization:${id}`}
+                                organizationId={id}
                                 name={name}
                                 collapsed={collapsed}
                                 selected={activeOrganization === id}
-                                onHide={() => {
-                                  setOrganizationHidden(id, true);
-                                  if (activeOrganization === id) setOrganizationScope(null);
-                                  const hiddenProjectKeys = new Set(
-                                    projectGroups
-                                      .filter(
-                                        (group) =>
-                                          (group.organizationId ?? DEFAULT_ORGANIZATION_ID) === id,
-                                      )
-                                      .map((group) => group.projectKey),
-                                  );
-                                  setProjectScopeKeys(
-                                    projectScopeKeys.filter((key) => !hiddenProjectKeys.has(key)),
-                                  );
-                                }}
-                                onSelect={() => selectOrganization(id)}
-                                onToggle={() =>
-                                  setCollapsedOrganizations((current) => {
-                                    const next = new Set(current);
-                                    if (!next.delete(id)) next.add(id);
-                                    return next;
-                                  })
-                                }
-                                onNewChat={target ? () => startOrganizationProject(id) : undefined}
-                                onSettings={
-                                  target ? () => setOrganizationDialog(target) : undefined
-                                }
+                                onHide={hideOrganization}
+                                onSelect={selectOrganization}
+                                onToggle={toggleOrganization}
+                                onNewChat={target ? startOrganizationProject : undefined}
+                                onSettings={target ? openOrganizationSettings : undefined}
                               />,
                             );
                           if (collapsed) continue;
@@ -4434,9 +4459,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 hiddenThreads={folderHiddenThreads}
                                 onToggle={toggleProjectFolder}
                                 onSelect={
-                                  organizationNavigationEnabled
-                                    ? () => setProjectScopeKeys([folder.group.projectKey])
-                                    : undefined
+                                  organizationNavigationEnabled ? selectProjectFolder : undefined
                                 }
                                 selected={projectScopeKeys.includes(folder.group.projectKey)}
                                 nested={organizationNavigationEnabled}
